@@ -4,6 +4,7 @@ import { createContext, use, type ReactNode } from "react";
 import { desktopNotificationShow, openDesktopUrl, relaunchDesktopApp } from "../../app/lib/desktop";
 import { platformCapabilities, type PlatformCapabilities } from "../../app/lib/platform-capabilities";
 import { isDesktopRuntime, isMacPlatform, isWindowsPlatform } from "../../app/utils";
+import { readDesktopNotificationSettings } from "./desktop-notification-preferences";
 
 export type SyncStorage = {
   getItem(key: string): string | null;
@@ -104,7 +105,11 @@ export function createDefaultPlatform(): Platform {
       if (inView) return;
 
       if (isDesktopRuntime()) {
-        await desktopNotificationShow({ title, body: description });
+        await desktopNotificationShow({
+          title,
+          body: description,
+          silent: !readDesktopNotificationSettings().sound,
+        });
         return;
       }
 

@@ -17,7 +17,7 @@ import type {
 
 import { captureAnalyticsEvent, markTaskRunStart } from "@/app/lib/analytics";
 import { trackSessionActive, trackTaskStarted } from "@/app/lib/den-telemetry";
-import { buildDiagnosticsBundleJson } from "@/app/lib/diagnostics-bundle";
+import { exportDiagnosticsBundle } from "@/app/lib/diagnostics-bundle";
 import { downloadTextAsFile } from "@/app/lib/download";
 import { canCreateWorkspaces } from "@/app/lib/workspace-creation-policy";
 import { createClient, unwrap } from "@/app/lib/opencode";
@@ -2546,7 +2546,7 @@ export function SessionRoute() {
     },
   }), [developerMode]);
 
-  const buildCommandDiagnosticsBundle = useCallback(() => buildDiagnosticsBundleJson({
+  const buildCommandDiagnosticsBundle = useCallback(() => exportDiagnosticsBundle({
     anyActiveRuns: activeReloadBlockingSessions.length > 0,
     canReloadWorkspace: reloadCoordinator.canReloadWorkspaceEngine,
     clientConnected: canCreateTask,
@@ -2574,7 +2574,7 @@ export function SessionRoute() {
     action: async () => {
       setCommandPaletteOpen(false);
       try {
-        const json = await buildCommandDiagnosticsBundle();
+        const { json } = await buildCommandDiagnosticsBundle();
         await navigator.clipboard.writeText(json);
         toast.success(t("session.diagnostics_copied"));
       } catch (error) {
@@ -2591,9 +2591,8 @@ export function SessionRoute() {
     action: async () => {
       setCommandPaletteOpen(false);
       try {
-        const json = await buildCommandDiagnosticsBundle();
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-        downloadTextAsFile(`openwork-diagnostics-${timestamp}.json`, json, "application/json");
+        const { filename, json } = await buildCommandDiagnosticsBundle();
+        downloadTextAsFile(filename, json, "application/json");
         toast.success(t("session.diagnostics_exported"));
       } catch (error) {
         toast.error(t("session.diagnostics_failed"), { description: describeRouteError(error) });

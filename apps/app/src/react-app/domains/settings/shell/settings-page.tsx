@@ -220,10 +220,11 @@ export function getGlobalSettingsTabs(
   developerMode: boolean,
   capabilities: Pick<PlatformCapabilities, "autoUpdate" | "localRuntimeControl">,
 ): SettingsTab[] {
-  const tabs: SettingsTab[] = ["ai", "appearance", "environment"];
+  const tabs: SettingsTab[] = ["ai", "appearance", "notifications", "environment"];
   if (capabilities.autoUpdate) tabs.push("updates");
   if (capabilities.localRuntimeControl) tabs.push("recovery");
   if (developerMode) tabs.push("debug");
+  tabs.push("about");
   return tabs;
 }
 

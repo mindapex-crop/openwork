@@ -15,6 +15,7 @@ import { coerceReleaseChannel } from "../../app/lib/release-channels";
 import type { ModelRef, ReleaseChannel, SettingsTab, View } from "../../app/types";
 import {
   DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE,
+  DEFAULT_DESKTOP_NOTIFICATION_SOUND,
   isDesktopNotificationPreference,
   type DesktopNotificationPreference,
 } from "./desktop-notification-preferences";
@@ -85,6 +86,11 @@ export type LocalPreferences = {
    * users are not surprised by system popups.
    */
   desktopNotifications: DesktopNotificationPreference;
+  /**
+   * Whether native notifications play the system sound. The OS still decides
+   * the sound itself; this only maps to the IPC `silent` flag.
+   */
+  desktopNotificationSound: boolean;
 };
 
 type LocalContextValue = {
@@ -111,6 +117,7 @@ const INITIAL_PREFS: LocalPreferences = {
   hasCompletedOnboarding: false,
   analyticsEnabled: true,
   desktopNotifications: DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE,
+  desktopNotificationSound: DEFAULT_DESKTOP_NOTIFICATION_SOUND,
 };
 
 function readPersisted<T>(key: string, fallback: T): T {
@@ -150,6 +157,9 @@ export function LocalProvider({ children }: LocalProviderProps) {
     persisted.desktopNotifications = isDesktopNotificationPreference(persisted.desktopNotifications)
       ? persisted.desktopNotifications
       : DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE;
+    persisted.desktopNotificationSound = typeof persisted.desktopNotificationSound === "boolean"
+      ? persisted.desktopNotificationSound
+      : DEFAULT_DESKTOP_NOTIFICATION_SOUND;
     if (persisted.defaultModel) {
       return persisted;
     }

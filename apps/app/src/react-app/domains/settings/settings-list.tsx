@@ -2,7 +2,7 @@
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 import { SettingsInset } from "./settings-section";
-import { SearchIcon } from "lucide-react"
+import { ArrowRight as ArrowRightIcon, SearchIcon } from "lucide-react"
 
 import {
   Field,
@@ -134,4 +134,50 @@ export function SettingsFactRow({ label, value, mono = false, action, className 
       {action ? <div className="shrink-0">{action}</div> : null}
     </div>
   );
+}
+
+export interface SettingsActionRowProps {
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  title: string;
+  value?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  control?: React.ReactNode;
+}
+
+const ACTION_ROW_CLASS =
+  "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-dls-text transition-colors hover:bg-dls-surface/50 disabled:cursor-not-allowed disabled:opacity-60";
+
+/** Icon + title row with the current value on the right, or an inline control. */
+export function SettingsActionRow(props: SettingsActionRowProps) {
+  const Icon = props.icon;
+  const body = (
+    <>
+      <Icon size={15} className={props.danger ? "shrink-0 text-destructive" : "shrink-0 text-muted-foreground"} />
+      <span className={props.danger ? "text-destructive" : undefined}>{props.title}</span>
+      {props.control ? (
+        <span className="ml-auto shrink-0">{props.control}</span>
+      ) : (
+        <>
+          {props.value ? (
+            <span className="ml-auto min-w-0 truncate pl-3 text-right text-[12px] font-normal text-muted-foreground">
+              {props.value}
+            </span>
+          ) : null}
+          {props.onClick ? <ArrowRightIcon size={14} className="shrink-0 text-muted-foreground" /> : null}
+        </>
+      )}
+    </>
+  );
+
+  if (props.onClick) {
+    return (
+      <button type="button" className={ACTION_ROW_CLASS} onClick={props.onClick} disabled={props.disabled}>
+        {body}
+      </button>
+    );
+  }
+
+  return <div className={ACTION_ROW_CLASS}>{body}</div>;
 }

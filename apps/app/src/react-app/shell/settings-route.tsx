@@ -75,6 +75,14 @@ import { buildExtensionItems } from "@/react-app/domains/settings/extension-item
 import { isOpenWorkExtensionEnabled, OPENWORK_EXTENSION_STATE_CHANGED } from "@/react-app/domains/settings/extension-state";
 import { PreferencesView } from "@/react-app/domains/settings/pages/preferences-view";
 import { GeneralSettingsView } from "@/react-app/domains/settings/pages/general-view";
+import { AboutView } from "@/react-app/domains/settings/pages/about-view";
+import { NotificationsView } from "@/react-app/domains/settings/pages/notifications-view";
+import { readAppBuild } from "@/app/lib/app-version";
+import type { AppBuildInfo } from "@/app/lib/desktop";
+import { AccountInfoModal } from "@/react-app/domains/settings/modals/account-info-modal";
+import { useCreditsBalance } from "@/react-app/domains/settings/credits-balance";
+import { exportDiagnosticsBundle } from "@/app/lib/diagnostics-bundle";
+import { downloadTextAsFile } from "@/app/lib/download";
 import { AuthorizedFoldersPanel } from "@/react-app/domains/settings/panels/authorized-folders-panel";
 import { SettingsStack } from "@/react-app/domains/settings/settings-section";
 import { AdvancedView } from "@/react-app/domains/settings/pages/advanced-view";
@@ -294,6 +302,8 @@ export function parseSettingsPath(pathname: string): {
     case "permissions":
     case "advanced":
     case "appearance":
+    case "notifications":
+    case "about":
     case "environment":
     case "updates":
     case "recovery":
@@ -2281,17 +2291,92 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
     />
   );
 
+  const [accountInfoOpen, setAccountInfoOpen] = useState(false);
+  const [exportingLogs, setExportingLogs] = useState(false);
+  const [hubBuild, setHubBuild] = useState<AppBuildInfo | null>(null);
+  const hubCredits = useCreditsBalance();
+  useEffect(() => {
+    void readAppBuild().then(setHubBuild);
+  }, []);
+  const hubAccount = {
+    signedIn: cloudSession.isSignedIn,
+    name: cloudSession.user?.name ?? null,
+    email: cloudSession.user?.email ?? "",
+    organization: cloudSession.activeOrganization?.name ?? null,
+  };
+
+  const exportHubLogs = useCallback(async () => {
+    setExportingLogs(true);
+    try {
+      const { filename, json } = await exportDiagnosticsBundle();
+      downloadTextAsFile(filename, json, "application/json");
+      toast.success(t("session.diagnostics_exported"));
+    } catch (error) {
+      toast.error(t("session.diagnostics_failed"), { description: describeRouteError(error) });
+    } finally {
+      setExportingLogs(false);
+    }
+  }, []);
+
   const settingsView = (() => {
     switch (route.tab) {
       case "general":
         return (
-          <GeneralSettingsView
-            onNavigateTab={(tab) => navigateSettingsPath(tab)}
-            developerMode={developerMode}
-            onSendFeedback={() => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" }))}
-            onJoinDiscord={() => platform.openLink("https://discord.gg/VEhNQXxYMB")}
-            onReportIssue={() => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml")}
-          />
+          <>
+            <GeneralSettingsView
+              busy={busy}
+              onNavigateTab={(tab) => navigateSettingsPath(tab)}
+              developerMode={developerMode}
+              onToggleDeveloperMode={() => {
+                setDeveloperMode((current) => {
+                  const next = !current;
+                  try {
+                    window.localStorage.setItem("openwork.developerMode", next ? "1" : "0");
+                  } catch {
+                    // ignore quota errors
+                  }
+                  return next;
+                });
+              }}
+              language={currentLocale() as Language}
+              onSelectLanguage={setLocale}
+              themeMode={themeMode}
+              onSelectThemeMode={setThemeModeState}
+              desktopNotifications={local.prefs.desktopNotifications}
+              onDesktopNotificationsChange={(desktopNotifications) => {
+                local.setPrefs((previous) => ({ ...previous, desktopNotifications }));
+              }}
+              desktopNotificationSound={local.prefs.desktopNotificationSound}
+              onToggleDesktopNotificationSound={() => {
+                local.setPrefs((previous) => ({ ...previous, desktopNotificationSound: !previous.desktopNotificationSound }));
+              }}
+              account={hubAccount}
+              onOpenAccountInfo={() => setAccountInfoOpen(true)}
+              onSignOut={() => denSession.onSignOut()}
+              credits={hubCredits}
+              autoUpdateAvailable={platform.capabilities.autoUpdate}
+              appVersion={electronUpdaterState.appVersion ?? null}
+              updateState={electronUpdaterState.updateStatus?.state ?? "idle"}
+              onCheckForUpdates={() => void electronUpdaterState.checkForUpdates()}
+              exportingLogs={exportingLogs}
+              onExportLogs={() => void exportHubLogs()}
+              onSendFeedback={() => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" }))}
+              onJoinDiscord={() => platform.openLink("https://discord.gg/VEhNQXxYMB")}
+              onReportIssue={() => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml")}
+            />
+            <AccountInfoModal
+              open={accountInfoOpen}
+              name={hubAccount.name}
+              email={hubAccount.email}
+              organization={hubAccount.organization}
+              busy={denSession.sessionBusy}
+              onClose={() => setAccountInfoOpen(false)}
+              onSignOut={() => {
+                setAccountInfoOpen(false);
+                denSession.onSignOut();
+              }}
+            />
+          </>
         );
       case "permissions":
         return (
@@ -2384,6 +2469,10 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
             desktopNotifications={local.prefs.desktopNotifications}
             onDesktopNotificationsChange={(desktopNotifications) => {
               local.setPrefs((previous) => ({ ...previous, desktopNotifications }));
+            }}
+            desktopNotificationSound={local.prefs.desktopNotificationSound}
+            onToggleDesktopNotificationSound={() => {
+              local.setPrefs((previous) => ({ ...previous, desktopNotificationSound: !previous.desktopNotificationSound }));
             }}
             continuousEngineAvailable={isDesktopRuntime()}
             continuousEngineEnabled={continuousEngineEnabled}
@@ -2527,6 +2616,35 @@ function SettingsRouteContent(props: SettingsSurfaceProps = {}) {
             setLanguage={setLocale}
             hideTitlebar={hideTitlebar}
             toggleHideTitlebar={() => setHideTitlebar((current) => !current)}
+          />
+        );
+      case "notifications":
+        return (
+          <NotificationsView
+            busy={busy}
+            desktopNotifications={local.prefs.desktopNotifications}
+            onDesktopNotificationsChange={(desktopNotifications) => {
+              local.setPrefs((previous) => ({ ...previous, desktopNotifications }));
+            }}
+            desktopNotificationSound={local.prefs.desktopNotificationSound}
+            onToggleDesktopNotificationSound={() => {
+              local.setPrefs((previous) => ({ ...previous, desktopNotificationSound: !previous.desktopNotificationSound }));
+            }}
+          />
+        );
+      case "about":
+        return (
+          <AboutView
+            version={hubBuild?.version ?? electronUpdaterState.appVersion ?? null}
+            gitSha={hubBuild?.gitSha ?? null}
+            platformLabel={hubBuild?.os && hubBuild.arch ? `${hubBuild.os} · ${hubBuild.arch}` : null}
+            autoUpdateAvailable={platform.capabilities.autoUpdate}
+            onNavigateTab={(tab) => navigateSettingsPath(tab)}
+            exportingLogs={exportingLogs}
+            onExportLogs={() => void exportHubLogs()}
+            onSendFeedback={() => platform.openLink(buildFeedbackUrl({ entrypoint: "settings" }))}
+            onJoinDiscord={() => platform.openLink("https://discord.gg/VEhNQXxYMB")}
+            onReportIssue={() => platform.openLink("https://github.com/different-ai/openwork/issues/new?template=bug.yml")}
           />
         );
       case "updates":

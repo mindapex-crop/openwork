@@ -217,7 +217,10 @@ async function readHostInfo(desktopRuntime: boolean) {
   }
 }
 
-export async function buildDiagnosticsBundleJson(context?: DiagnosticsBundleContext): Promise<string> {
+export async function buildDiagnosticsBundleJson(
+  context?: DiagnosticsBundleContext,
+  capturedAt: Date = new Date(),
+): Promise<string> {
   const desktopRuntime = isDesktopRuntime();
   const hasContextHostInfo = context !== undefined && "hostInfo" in context;
   const appInfo = await readAppInfo(desktopRuntime);
@@ -225,7 +228,7 @@ export async function buildDiagnosticsBundleJson(context?: DiagnosticsBundleCont
   const fetchedHostInfo = hasContextHostInfo ? null : await readHostInfo(desktopRuntime);
   const hostInfo = hasContextHostInfo && context ? context.hostInfo ?? null : fetchedHostInfo;
   return composeDiagnosticsBundleJson({
-    capturedAt: new Date().toISOString(),
+    capturedAt: capturedAt.toISOString(),
     desktopRuntime,
     appInfo,
     engineInfo: engine,
@@ -235,4 +238,17 @@ export async function buildDiagnosticsBundleJson(context?: DiagnosticsBundleCont
     perfLogs: readPerfLogs(80),
     context,
   });
+}
+
+/** File name for a bundle, kept in sync with the capturedAt stamped inside it. */
+export function diagnosticsBundleFilename(capturedAt: Date): string {
+  return `openwork-diagnostics-${capturedAt.toISOString().replace(/[:.]/g, "-")}.json`;
+}
+
+export async function exportDiagnosticsBundle(
+  context?: DiagnosticsBundleContext,
+): Promise<{ filename: string; json: string }> {
+  const capturedAt = new Date();
+  const json = await buildDiagnosticsBundleJson(context, capturedAt);
+  return { filename: diagnosticsBundleFilename(capturedAt), json };
 }

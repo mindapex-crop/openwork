@@ -104,16 +104,17 @@ describe("settings route parsing", () => {
     expect(parseSettingsPath("/settings/usage")).toEqual({ tab: "usage", redirectPath: null });
   });
 
-  test("does not advertise tabs that have no panel", () => {
-    // notifications / about 没有面板：路由兜底回 General，所以侧栏也不该列出。
-    expect(parseSettingsPath("/settings/notifications")).toEqual({ tab: "general", redirectPath: "general" });
-    expect(parseSettingsPath("/settings/about")).toEqual({ tab: "general", redirectPath: "general" });
+  test("gives notifications and about a real panel instead of a General fallback", () => {
+    // Both used to be advertised nowhere with no route case; a direct link or an
+    // agent settings.open landed on General.
+    expect(parseSettingsPath("/settings/notifications")).toEqual({ tab: "notifications", redirectPath: null });
+    expect(parseSettingsPath("/settings/about")).toEqual({ tab: "about", redirectPath: null });
     const offered = [
       ...getWorkspaceSettingsTabs(),
       ...getGlobalSettingsTabs(true, { autoUpdate: true, localRuntimeControl: true }),
     ];
-    expect(offered).not.toContain("notifications");
-    expect(offered).not.toContain("about");
+    expect(offered).toContain("notifications");
+    expect(offered).toContain("about");
   });
 });
 

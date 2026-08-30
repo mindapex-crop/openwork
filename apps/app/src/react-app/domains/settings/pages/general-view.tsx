@@ -1,172 +1,302 @@
 /** @jsxImportSource react */
 import {
-  ArrowRight,
-  ArrowUpRight,
-  Cable,
-  Cloud,
-  Cog,
-  FolderLock,
-  LifeBuoy,
+  Bell,
+  Bug,
+  Download,
+  Github,
+  Info,
+  Languages,
+  LogOut,
   MessageCircle,
-  Paintbrush,
-  Puzzle,
+  Palette,
   RefreshCcw,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-  Wrench,
+  Users,
+  Volume2,
+  Wallet,
 } from "lucide-react";
+import type * as React from "react";
 
-import { t } from "../../../../i18n";
+import { LANGUAGE_OPTIONS, t, type Language } from "@/i18n";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { SettingsTab } from "../../../../app/types";
-import { Button } from "@/components/ui/button";
+import {
+  DESKTOP_NOTIFICATION_PREFERENCE_VALUES,
+  type DesktopNotificationPreference,
+} from "@/react-app/kernel/desktop-notification-preferences";
+import type { CreditsBalanceState } from "../credits-balance";
+import type { SettingsUpdateStatus } from "../state/electron-updater-state";
+import { SettingsActionRow, SettingsList } from "../settings-list";
+import {
+  LayoutSection,
+  LayoutSectionHeader,
+  LayoutSectionTitle,
+  LayoutStack,
+} from "../settings-layout";
+
+type ThemeMode = "light" | "dark" | "system";
+type UpdateState = NonNullable<SettingsUpdateStatus>["state"];
 
 export type GeneralSettingsViewProps = {
+  busy: boolean;
   onNavigateTab: (tab: SettingsTab) => void;
   developerMode: boolean;
+  onToggleDeveloperMode: () => void;
+  language: Language;
+  onSelectLanguage: (value: Language) => void;
+  themeMode: ThemeMode;
+  onSelectThemeMode: (value: ThemeMode) => void;
+  desktopNotifications: DesktopNotificationPreference;
+  onDesktopNotificationsChange: (value: DesktopNotificationPreference) => void;
+  desktopNotificationSound: boolean;
+  onToggleDesktopNotificationSound: () => void;
+  account: {
+    signedIn: boolean;
+    name: string | null;
+    email: string;
+    organization: string | null;
+  };
+  onOpenAccountInfo: () => void;
+  onSignOut: () => void;
+  credits: CreditsBalanceState;
+  autoUpdateAvailable: boolean;
+  appVersion: string | null;
+  updateState: UpdateState;
+  onCheckForUpdates: () => void;
+  exportingLogs: boolean;
+  onExportLogs: () => void;
   onSendFeedback: () => void;
   onJoinDiscord: () => void;
   onReportIssue: () => void;
 };
 
-type SettingsCardDefinition = { tab: SettingsTab; icon: typeof Sparkles } & (
-  | { title: string; desc: string }
-  | { titleKey: string; descKey: string }
-);
-
-const workspaceCards: SettingsCardDefinition[] = [
-  { tab: "connectors", icon: Cable, title: "Connectors", desc: "IM platforms (Feishu, Slack, WeChat Work, DingTalk, Discord)." },
-  { tab: "skills", icon: Sparkles, title: "Skills", desc: "Reusable prompts and procedures for the agent." },
-  { tab: "preferences", icon: Cog, title: "Preferences", desc: "Default model, reasoning, and compaction." },
-  { tab: "permissions", icon: FolderLock, title: "Permissions", desc: "Authorized folders and file access." },
-  { tab: "extensions", icon: Puzzle, title: "Library", desc: "Extensions, MCPs, plugins, and marketplace integrations." },
-  { tab: "advanced", icon: Wrench, title: "Advanced", desc: "Runtime, engine, and developer options." },
-];
-
-const globalCards: SettingsCardDefinition[] = [
-  { tab: "ai", icon: Sparkles, title: "AI Providers", desc: "Connect services that provide AI models." },
-  { tab: "cloud-account", icon: Cloud, title: "Cloud", desc: "OpenWork Cloud account and organization." },
-  { tab: "appearance", icon: Paintbrush, title: "Appearance", desc: "Theme, font size, and display." },
-  { tab: "environment", icon: Terminal, title: "Environment", desc: "Environment variables and paths." },
-  { tab: "updates", icon: RefreshCcw, title: "Updates", desc: "App version and update channel." },
-  { tab: "recovery", icon: ShieldCheck, title: "Recovery", desc: "Reset onboarding and clear data." },
-];
-
-function cardTitle(card: SettingsCardDefinition) {
-  return "titleKey" in card ? t(card.titleKey) : card.title;
+function themeModeLabel(value: ThemeMode) {
+  switch (value) {
+    case "dark":
+      return t("settings.theme_dark");
+    case "light":
+      return t("settings.theme_light");
+    case "system":
+      return t("settings.theme_system");
+  }
 }
 
-function cardDescription(card: SettingsCardDefinition) {
-  return "descKey" in card ? t(card.descKey) : card.desc;
+function notificationModeLabel(value: DesktopNotificationPreference) {
+  switch (value) {
+    case "all":
+      return t("settings.desktop_notifications.all");
+    case "important":
+      return t("settings.desktop_notifications.important");
+    case "off":
+      return t("settings.desktop_notifications.off");
+  }
 }
 
-function SettingsCard(props: {
-  icon: typeof Sparkles;
-  title: string;
-  desc: string;
-  onClick: () => void;
+function creditsValue(credits: CreditsBalanceState) {
+  if (credits.status === "signed-out") return t("settings.hub.credits_signed_out");
+  if (credits.status === "error") return t("settings.hub.credits_unavailable");
+  if (!credits.balance) return t("settings.loading");
+  return t("settings.hub.credits_remaining").replace("{count}", String(credits.balance.balance));
+}
+
+function updateRowValue(
+  autoUpdateAvailable: boolean,
+  appVersion: string | null,
+  state: UpdateState,
+) {
+  if (!autoUpdateAvailable) return t("settings.hub.desktop_only");
+  if (state === "checking") return t("settings.hub.checking_updates");
+  if (state === "available") return t("settings.hub.update_available");
+  if (state === "downloading") return t("settings.hub.update_downloading");
+  if (state === "ready") return t("settings.hub.update_ready");
+  if (state === "error") return t("settings.hub.update_failed");
+  return appVersion ?? t("settings.hub.version_unknown");
+}
+
+function HubSelect<T extends string>(props: {
+  label: string;
+  value: T;
+  items: ReadonlyArray<{ value: T; label: string }>;
+  disabled: boolean;
+  onChange: (value: T) => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={props.onClick}
-      className="flex items-center gap-3 rounded-2xl border border-dls-border bg-dls-surface p-4 text-left transition-colors hover:bg-dls-hover"
+    <Select
+      value={props.value}
+      items={props.items}
+      onValueChange={(value) => {
+        const next = props.items.find((item) => item.value === value)?.value;
+        if (next) props.onChange(next);
+      }}
+      disabled={props.disabled}
     >
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dls-border bg-dls-hover">
-        <props.icon size={16} className="text-dls-secondary" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-dls-text">{props.title}</div>
-        <div className="text-[11px] text-dls-secondary">{props.desc}</div>
-      </div>
-      <ArrowRight size={14} className="shrink-0 text-dls-secondary" />
-    </button>
+      <SelectTrigger className="h-7 w-40 text-[12px]" aria-label={props.label}>
+        <SelectValue placeholder={props.label} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {props.items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function HubSection(props: { title: string; children: React.ReactNode }) {
+  return (
+    <LayoutSection>
+      <LayoutSectionHeader>
+        <LayoutSectionTitle>{props.title}</LayoutSectionTitle>
+      </LayoutSectionHeader>
+      <SettingsList>{props.children}</SettingsList>
+    </LayoutSection>
   );
 }
 
 export function GeneralSettingsView(props: GeneralSettingsViewProps) {
+  const languageItems = LANGUAGE_OPTIONS.map((option) => ({
+    value: option.value as Language,
+    label: option.nativeName,
+  }));
+  const notificationItems = DESKTOP_NOTIFICATION_PREFERENCE_VALUES.map((value) => ({
+    value,
+    label: notificationModeLabel(value),
+  }));
+  const themeItems = (["system", "light", "dark"] as const).map((value) => ({
+    value,
+    label: themeModeLabel(value),
+  }));
+  const soundDisabled = props.busy || props.desktopNotifications === "off";
+
   return (
-    <div className="w-full max-w-3xl space-y-8">
-      {/* Workspace settings */}
-      <div className="space-y-3">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-dls-secondary">
-          Workspace
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {workspaceCards.map((card) => (
-            <SettingsCard
-              key={card.tab}
-              icon={card.icon}
-              title={cardTitle(card)}
-              desc={cardDescription(card)}
-              onClick={() => props.onNavigateTab(card.tab)}
+    <LayoutStack>
+      <HubSection title={t("settings.hub.group_general")}>
+        <SettingsActionRow
+          icon={Languages}
+          title={t("settings.language")}
+          control={(
+            <HubSelect
+              label={t("settings.language")}
+              value={props.language}
+              items={languageItems}
+              disabled={props.busy}
+              onChange={props.onSelectLanguage}
             />
-          ))}
-        </div>
-      </div>
-
-      {/* Global settings */}
-      <div className="space-y-3">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-dls-secondary">
-          Global
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {globalCards.map((card) => (
-            <SettingsCard
-              key={card.tab}
-              icon={card.icon}
-              title={cardTitle(card)}
-              desc={cardDescription(card)}
-              onClick={() => props.onNavigateTab(card.tab)}
+          )}
+        />
+        <SettingsActionRow
+          icon={Palette}
+          title={t("settings.theme_title")}
+          control={(
+            <HubSelect
+              label={t("settings.theme_title")}
+              value={props.themeMode}
+              items={themeItems}
+              disabled={props.busy}
+              onChange={props.onSelectThemeMode}
             />
-          ))}
-        </div>
-      </div>
+          )}
+        />
+        <SettingsActionRow
+          icon={Bell}
+          title={t("settings.desktop_notifications.mode")}
+          control={(
+            <HubSelect
+              label={t("settings.desktop_notifications.mode")}
+              value={props.desktopNotifications}
+              items={notificationItems}
+              disabled={props.busy}
+              onChange={props.onDesktopNotificationsChange}
+            />
+          )}
+        />
+        <SettingsActionRow
+          icon={Volume2}
+          title={t("settings.desktop_notifications.sound")}
+          disabled={soundDisabled}
+          control={(
+            <Switch
+              aria-label={t("settings.desktop_notifications.sound")}
+              checked={props.desktopNotificationSound}
+              disabled={soundDisabled}
+              onCheckedChange={props.onToggleDesktopNotificationSound}
+            />
+          )}
+        />
+      </HubSection>
 
-      {/* Feedback */}
-      <div className="space-y-3">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-dls-secondary">
-          Help
-        </div>
-        <div className="rounded-2xl border border-dls-border bg-dls-surface p-4">
-          <div className="space-y-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <LifeBuoy size={14} className="text-dls-secondary" />
-                <div className="text-[13px] font-medium text-dls-text">{t("settings.feedback_title")}</div>
-              </div>
-              <div className="mt-1 max-w-[58ch] text-[11px] text-dls-secondary">{t("settings.feedback_desc")}</div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onSendFeedback}
-              >
-                <MessageCircle size={12} />
-                {t("settings.send_feedback")}
-                <ArrowUpRight size={11} />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onJoinDiscord}
-              >
-                {t("settings.join_discord")}
-                <ArrowUpRight size={11} />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onReportIssue}
-              >
-                {t("settings.report_issue")}
-                <ArrowUpRight size={11} />
-              </Button>
-            </div>
-          </div>
-        </div>
+      <HubSection title={t("settings.hub.group_account")}>
+        <SettingsActionRow
+          icon={Wallet}
+          title={t("settings.hub.usage_status")}
+          value={creditsValue(props.credits)}
+          onClick={() => props.onNavigateTab("usage")}
+        />
+        <SettingsActionRow
+          icon={Info}
+          title={t("settings.hub.account_info")}
+          value={props.account.signedIn ? props.account.email : t("settings.hub.signed_out")}
+          onClick={() => {
+            if (props.account.signedIn) props.onOpenAccountInfo();
+            else props.onNavigateTab("cloud-account");
+          }}
+        />
+        {props.account.signedIn ? (
+          <SettingsActionRow
+            icon={LogOut}
+            title={t("settings.hub.sign_out")}
+            danger
+            onClick={props.onSignOut}
+          />
+        ) : null}
+      </HubSection>
+
+      <HubSection title={t("settings.hub.group_advanced")}>
+        <SettingsActionRow
+          icon={Bug}
+          title={t("settings.hub.developer_mode")}
+          disabled={props.busy}
+          control={(
+            <Switch
+              aria-label={t("settings.hub.developer_mode")}
+              checked={props.developerMode}
+              disabled={props.busy}
+              onCheckedChange={props.onToggleDeveloperMode}
+            />
+          )}
+        />
+        <SettingsActionRow
+          icon={RefreshCcw}
+          title={t("settings.updates_title")}
+          value={updateRowValue(props.autoUpdateAvailable, props.appVersion, props.updateState)}
+          disabled={props.updateState === "checking"}
+          onClick={() => {
+            if (props.autoUpdateAvailable) props.onCheckForUpdates();
+            else props.onNavigateTab("updates");
+          }}
+        />
+        <SettingsActionRow
+          icon={Download}
+          title={t("settings.hub.export_logs")}
+          value={props.exportingLogs ? t("settings.hub.exporting_logs") : t("settings.hub.export_logs_hint")}
+          disabled={props.exportingLogs}
+          onClick={props.onExportLogs}
+        />
+      </HubSection>
+
+      <HubSection title={t("settings.hub.group_support")}>
+        <SettingsActionRow icon={MessageCircle} title={t("settings.send_feedback")} onClick={props.onSendFeedback} />
+        <SettingsActionRow icon={Users} title={t("settings.join_discord")} onClick={props.onJoinDiscord} />
+        <SettingsActionRow icon={Github} title={t("settings.report_issue")} onClick={props.onReportIssue} />
+      </HubSection>
+
+      <div className="text-[12px] text-muted-foreground">
+        {t("settings.hub.more_in_sidebar")}
       </div>
-    </div>
+    </LayoutStack>
   );
 }

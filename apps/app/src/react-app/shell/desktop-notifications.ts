@@ -1,11 +1,9 @@
 import { desktopNotificationShow } from "@/app/lib/desktop";
 import { isDesktopRuntime } from "@/app/utils";
 import {
-  DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE,
-  isDesktopNotificationPreference,
+  readDesktopNotificationSettings,
   type DesktopNotificationPreference,
 } from "@/react-app/kernel/desktop-notification-preferences";
-import { LOCAL_PREFERENCES_KEY } from "@/react-app/kernel/local-preferences-storage";
 
 type DesktopNotificationImportance = "important" | "routine";
 type WebNotificationHandler = (title: string, description?: string, href?: string) => Promise<void>;
@@ -26,23 +24,6 @@ let webNotificationHandler: WebNotificationHandler | null = null;
 
 export function setWebNotificationHandler(handler: WebNotificationHandler | null): void {
   webNotificationHandler = handler;
-}
-
-function readDesktopNotificationPreference(): DesktopNotificationPreference {
-  if (typeof window === "undefined") return DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE;
-  try {
-    const raw = window.localStorage.getItem(LOCAL_PREFERENCES_KEY);
-    if (!raw) return DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE;
-    const parsed: unknown = JSON.parse(raw);
-    const value = parsed && typeof parsed === "object"
-      ? Reflect.get(parsed, "desktopNotifications")
-      : undefined;
-    return isDesktopNotificationPreference(value)
-      ? value
-      : DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE;
-  } catch {
-    return DEFAULT_DESKTOP_NOTIFICATION_PREFERENCE;
-  }
 }
 
 function shouldNotify(
@@ -90,7 +71,8 @@ function copyForEvent(event: DesktopNotificationEvent): NotificationCopy {
 
 export function notifyDesktopEvent(event: DesktopNotificationEvent): void {
   const copy = copyForEvent(event);
-  if (!shouldNotify(readDesktopNotificationPreference(), copy.importance)) return;
+  const settings = readDesktopNotificationSettings();
+  if (!shouldNotify(settings.preference, copy.importance)) return;
   if (isAppInView()) return;
 
   if (!isDesktopRuntime()) {
@@ -101,5 +83,6 @@ export function notifyDesktopEvent(event: DesktopNotificationEvent): void {
   void desktopNotificationShow({
     title: copy.title,
     body: copy.body,
+    silent: !settings.sound,
   }).catch(() => undefined);
 }
