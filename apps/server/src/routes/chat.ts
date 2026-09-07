@@ -4,7 +4,9 @@
  * POST /chat/inbound    {channel, conversationId, sender, text} → 驱动被 @ 的 agent，返回路由结果
  * GET  /chat/channels   → 已注册通道
  *
- * 消费方：IM 平台 webhook（飞书/微信/钉钉等）把群消息 POST 到这里。
+ * 消费方：本机 client（设置页/CLI）用 POST /chat/inbound 手工投一条消息（需 client 鉴权）。
+ * IM 平台的远程入站一律走 POST /chat/webhook/:channel，且必须先过入站验签闸门
+ * （见 routes/chat-channels.ts）。GET /chat/channels 仍可匿名调用，只暴露通道名。
  */
 
 import { addRoute, type Route } from "./registry.js";
@@ -37,7 +39,7 @@ export function registerChatRoutes(options: RegisterChatRoutesOptions): void {
     return jsonResponse({ channels: Object.keys(channels) });
   });
 
-  addRoute(routes, "POST", "/chat/inbound", "none", async (ctx) => {
+  addRoute(routes, "POST", "/chat/inbound", "client", async (ctx) => {
     const body = await readJsonBody(ctx.request);
     if (!isInboundPayload(body) || !body.channel || !body.conversationId || typeof body.text !== "string") {
       return jsonResponse(

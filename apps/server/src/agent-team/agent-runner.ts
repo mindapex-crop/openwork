@@ -34,6 +34,11 @@ export interface RunAgentPromptParams {
   prompt: string;
   /** 超时（毫秒），0 表示不超时 */
   timeoutMs: number;
+  /**
+   * 续用该 agent 的原生会话 ID（headless CLI 才有意义；ACP/pty 路径忽略——
+   * ACP 恢复走 session/load，本期刻意不做）。
+   */
+  resumeNativeId?: string;
 }
 
 /**
@@ -44,7 +49,7 @@ export interface RunAgentPromptParams {
 export async function* runAgentPrompt(
   params: RunAgentPromptParams,
 ): AsyncGenerator<AgentEvent> {
-  const { adapter, cwd, prompt, timeoutMs } = params;
+  const { adapter, cwd, prompt, timeoutMs, resumeNativeId } = params;
 
   switch (adapter.protocol) {
     case "pty":
@@ -52,7 +57,7 @@ export async function* runAgentPrompt(
       // 新式 CLI 适配器（GenericCliSidecarAdapter）：走 exec/stream 语义（L2 headless / L1 pty）
       const cliAdapter = adapter as PtySidecarAdapter | GenericSidecarAdapter | GenericCliSidecarAdapter;
       if (typeof (cliAdapter as GenericCliSidecarAdapter).stream === "function") {
-        yield* (cliAdapter as GenericCliSidecarAdapter).stream(prompt, { cwd, timeoutMs });
+        yield* (cliAdapter as GenericCliSidecarAdapter).stream(prompt, { cwd, timeoutMs, ...(resumeNativeId ? { resumeSessionId: resumeNativeId } : {}) });
         return;
       }
       yield* runPtyPrompt(cliAdapter as PtySidecarAdapter | GenericSidecarAdapter, prompt, timeoutMs);

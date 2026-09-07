@@ -5,16 +5,20 @@
  * 本路由将其暴露为可查询 / 可记录的轨迹模型：
  *
  * - GET  /workspace/:id/trajectories             列出该 workspace 的 CLI 轨迹（会话）
- * - GET  /workspace/:id/trajectories/:sessionId   单条轨迹详情（含消息流 + 聚合指标）
+ * - GET  /workspace/:id/trajectories/:sessionId   单条轨迹详情（含消息流 + 聚合指标；?agent= 过滤为该 agent 的线程）
  * - GET  /workspace/:id/trajectories/runs         按 agent 聚合的运行记录
  * - POST /workspace/:id/trajectories/:sessionId/messages/:messageId/annotations  追加人工/监督注解
  *
- * 数据源：内存中的 CliSessionRecord（与 opencode session 生命周期解耦），
- * 进程重启即清空，与 cli-agent-session 的语义保持一致。注解与消息存于同一记录，
- * 通过 buildCliSessionMessages 的 parts 附加（type="annotation"）。
+ * 数据源：cli-agent-session 的内存记录 + cli-session-persistence 的 sqlite 落盘
+ * （进程重启后由水合恢复，轨迹与会话跨重启可读）。详情响应附 nativeSessions：
+ * 每个 agent 在本会话的原生会话 ID 与可续用性（preset 是否声明 resume）。
+ * 注解与消息存于同一记录，通过 buildCliSessionMessages 的 parts 附加（type="annotation"）。
  */
 
 import { ApiError } from "../errors.js";
+import { AGENT_PRESETS } from "../agent-sidecar/presets.js";
+import { hydrateCliSessionsFromPersistence } from "../cli-agent-session.js";
+import { getCliSessionPersistence } from "../cli-session-persistence.js";
 import {
   buildCliSessionMessages,
   buildCliSessionSnapshot,
@@ -46,12 +50,16 @@ function textOf(message: { parts?: Array<{ type?: string; text?: string }> }): s
     .join("");
 }
 
-/** 单条轨迹的指标聚合 */
-function buildTrajectory(record: CliSessionRecord, messagesLimit?: number) {
-  const messages = buildCliSessionMessages(record, messagesLimit);
-  const agents = [...new Set(record.messages.map((m) => m.info.agent).filter(Boolean))];
-  const turnCount = record.messages.filter((m) => m.info.role === "assistant").length;
-  const userTurnCount = record.messages.filter((m) => m.info.role === "user").length;
+/** 单条轨迹的指标聚合；agentFilter 指定时只看该 agent 的线程（用户+助手消息都带 agent 归属） */
+function buildTrajectory(record: CliSessionRecord, messagesLimit?: number, agentFilter?: string) {
+  const scoped = agentFilter
+    ? record.messages.filter((message) => message.info.agent === agentFilter)
+    : record.messages;
+  const limited = typeof messagesLimit === "number" && messagesLimit > 0 ? scoped.slice(-messagesLimit) : scoped;
+  const messages = limited.map((message) => ({ info: message.info, parts: message.parts }));
+  const agents = [...new Set(scoped.map((m) => m.info.agent).filter(Boolean))];
+  const turnCount = scoped.filter((m) => m.info.role === "assistant").length;
+  const userTurnCount = scoped.filter((m) => m.info.role === "user").length;
   const steps = messages.map((message) => ({
     id: message.info.id,
     role: message.info.role,
@@ -113,6 +121,7 @@ export function registerTrajectoryRoutes(options: RegisterTrajectoryRoutesOption
   // 列出 workspace 的 CLI 轨迹
   addRoute(routes, "GET", "/workspace/:id/trajectories", "client", async (ctx: RequestContext) => {
     const workspace = await resolveWorkspace(config, ctx.params.id);
+    await hydrateCliSessionsFromPersistence(workspace.id);
     const limit = Number.parseInt(ctx.url.searchParams.get("limit") ?? "50", 10) || 50;
     const records = listCliSessions(workspace.id);
     records.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -142,18 +151,48 @@ export function registerTrajectoryRoutes(options: RegisterTrajectoryRoutesOption
     return jsonResponse({ items, total: records.length });
   });
 
-  // 单条轨迹详情
+  // 单条轨迹详情（?agent= 过滤为该 agent 的线程）
   addRoute(routes, "GET", "/workspace/:id/trajectories/:sessionId", "client", async (ctx: RequestContext) => {
     const workspace = await resolveWorkspace(config, ctx.params.id);
+    await hydrateCliSessionsFromPersistence(workspace.id);
     const sessionId = (ctx.params.sessionId ?? "").trim();
     if (!sessionId) throw new ApiError(400, "invalid_payload", "sessionId is required");
     if (!isCliSession(workspace.id, sessionId)) {
       throw new ApiError(404, "trajectory_not_found", `No CLI trajectory for session '${sessionId}'`);
     }
     const record = getCliSessionRecord(workspace.id, sessionId)!;
+    const agentFilter = ctx.url.searchParams.get("agent")?.trim() || undefined;
     const snapshot = buildCliSessionSnapshot(record);
-    const trajectory = buildTrajectory(record);
-    return jsonResponse({ trajectory, snapshot });
+    if (agentFilter) {
+      snapshot.messages = snapshot.messages.filter((message) => message.info.agent === agentFilter);
+    }
+    const trajectory = buildTrajectory(record, undefined, agentFilter);
+
+    // 跨 agent 会话获取的读侧：该会话内每个 agent 的原生会话 ID 与可续用性。
+    // 注册表（sqlite）优先；内存消息信息兜底（覆盖"这一回合刚拿到 ID 还没落库完"的窗口）。
+    type NativeSessionView = { nativeSessionId: string; resumable: boolean; updatedAt: number };
+    const nativeSessions: Record<string, NativeSessionView> = {};
+    const persistence = getCliSessionPersistence();
+    if (persistence) {
+      const entries = await persistence.listNativeSessions(workspace.id, sessionId).catch(() => []);
+      for (const entry of entries) {
+        nativeSessions[entry.agentId] = {
+          nativeSessionId: entry.nativeSessionId,
+          resumable: Boolean(AGENT_PRESETS[entry.agentId]?.cliProfile?.resume?.args),
+          updatedAt: entry.updatedAt,
+        };
+      }
+    }
+    for (const message of record.messages) {
+      if (message.info.role !== "assistant" || !message.info.nativeSessionId) continue;
+      if (nativeSessions[message.info.agent]) continue;
+      nativeSessions[message.info.agent] = {
+        nativeSessionId: message.info.nativeSessionId,
+        resumable: Boolean(AGENT_PRESETS[message.info.agent]?.cliProfile?.resume?.args),
+        updatedAt: message.info.time.created,
+      };
+    }
+    return jsonResponse({ trajectory, snapshot, nativeSessions });
   });
 
   // 记录层：给某条消息追加人工/监督注解
@@ -177,6 +216,17 @@ export function registerTrajectoryRoutes(options: RegisterTrajectoryRoutesOption
       const record = getCliSessionRecord(workspace.id, sessionId)!;
       const updated = appendAnnotation(record, messageId, { text, by });
       if (!updated) throw new ApiError(404, "message_not_found", `No message '${messageId}' in session '${sessionId}'`);
+      const persistence = getCliSessionPersistence();
+      if (persistence) {
+        await persistence
+          .upsertMessage(workspace.id, sessionId, {
+            info: { ...updated.info },
+            parts: updated.parts.map((part) => ({ ...part })),
+          })
+          .catch(() => {
+            // 注解落库失败不回滚内存记录：响应如实反映"本次会话内已生效"
+          });
+      }
       return jsonResponse({ ok: true, messageId, annotation: { text, by } });
     },
   );

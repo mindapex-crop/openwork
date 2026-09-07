@@ -7,12 +7,18 @@ import {
   useSkillInstallStore,
 } from "../src/react-app/domains/skills/skill-install-store";
 import {
+  BUILTIN_EXPERT_ID_PREFIX,
   EXPERT_CATEGORIES,
+  buildExpertScenes,
   composeExpertPrompt,
   expertStartSuggestions,
   filterExpertsByCategory,
+  isBuiltinExpert,
   normalizeExpertCategory,
+  sortExperts,
 } from "../src/react-app/domains/experts/expert-taxonomy";
+import { BUILTIN_EXPERT_TEMPLATES } from "../src/react-app/domains/experts/expert-builtin";
+import { SKILL_CATALOG } from "../src/react-app/domains/skills/skill-catalog";
 import type { Expert } from "../src/react-app/domains/experts/types";
 
 function resetInstall() {
@@ -100,3 +106,100 @@ describe("expert-taxonomy (专家应用分类 + 召唤提示)", () => {
     expect(p.trim().length > 0).toBe(true);
   });
 });
+
+describe("isBuiltinExpert / sortExperts / buildExpertScenes", () => {
+  test("isBuiltinExpert keys off the builtin id prefix", () => {
+    expect(isBuiltinExpert({ id: `${BUILTIN_EXPERT_ID_PREFIX}content-creator` })).toBe(true);
+    expect(isBuiltinExpert({ id: "user-1234" })).toBe(false);
+  });
+
+  test("comprehensive keeps curated order", () => {
+    const list = [expert({ id: "a" }), expert({ id: "b" }), expert({ id: "c" })];
+    expect(sortExperts(list, "comprehensive").map((e) => e.id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("hottest orders by bound-skill count desc", () => {
+    const list = [
+      expert({ id: "few", skills: ["s1"] }),
+      expert({ id: "many", skills: ["s1", "s2", "s3"] }),
+      expert({ id: "mid", skills: ["s1", "s2"] }),
+    ];
+    expect(sortExperts(list, "hottest").map((e) => e.id)).toEqual(["many", "mid", "few"]);
+  });
+
+  test("newest surfaces user (non-builtin) experts first, stable otherwise", () => {
+    const list = [
+      expert({ id: `${BUILTIN_EXPERT_ID_PREFIX}b1` }),
+      expert({ id: "user-1" }),
+      expert({ id: `${BUILTIN_EXPERT_ID_PREFIX}b2` }),
+      expert({ id: "user-2" }),
+    ];
+    expect(sortExperts(list, "newest").map((e) => e.id)).toEqual([
+      "user-1",
+      "user-2",
+      `${BUILTIN_EXPERT_ID_PREFIX}b1`,
+      `${BUILTIN_EXPERT_ID_PREFIX}b2`,
+    ]);
+  });
+
+  test("buildExpertScenes groups by category, most-populated first, capped", () => {
+    const list = [
+      expert({ id: "e1", category: "效率" }),
+      expert({ id: "e2", category: "效率" }),
+      expert({ id: "e3", category: "效率" }),
+      expert({ id: "e4", category: "效率" }),
+      expert({ id: "e5", category: "学习" }),
+    ];
+    const scenes = buildExpertScenes(list, 3, 5);
+    expect(scenes[0]?.category).toBe("效率");
+    expect(scenes[0]?.experts).toHaveLength(3);
+    expect(scenes[1]?.category).toBe("学习");
+    expect(scenes[1]?.experts).toHaveLength(1);
+  });
+
+  test("buildExpertScenes respects maxScenes", () => {
+    const list = [
+      expert({ id: "a", category: "效率" }),
+      expert({ id: "b", category: "学习" }),
+      expert({ id: "c", category: "企业" }),
+    ];
+    expect(buildExpertScenes(list, 3, 2)).toHaveLength(2);
+  });
+});
+
+describe("expert-builtin (内置专家模板真实性)", () => {
+  const catalogNames = new Set(SKILL_CATALOG.map((entry) => entry.name));
+
+  test("every built-in has a builtin id prefix and OpenWork author", () => {
+    for (const template of BUILTIN_EXPERT_TEMPLATES) {
+      expect(isBuiltinExpert(template)).toBe(true);
+      expect(template.author).toBe("OpenWork");
+    }
+  });
+
+  test("built-in ids are unique", () => {
+    const ids = BUILTIN_EXPERT_TEMPLATES.map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("built-ins bind only real catalog skills", () => {
+    for (const template of BUILTIN_EXPERT_TEMPLATES) {
+      expect(template.skills.length).toBeGreaterThan(0);
+      for (const skill of template.skills) {
+        expect(catalogNames.has(skill)).toBe(true);
+      }
+    }
+  });
+
+  test("built-in categories normalize into known chips", () => {
+    for (const template of BUILTIN_EXPERT_TEMPLATES) {
+      expect(EXPERT_CATEGORIES).toContain(normalizeExpertCategory(template.category));
+    }
+  });
+
+  test("built-in templates span multiple categories so scenes are non-empty", () => {
+    const scenes = buildExpertScenes(BUILTIN_EXPERT_TEMPLATES);
+    expect(scenes.length).toBeGreaterThan(1);
+  });
+});
+

@@ -38,7 +38,14 @@ export interface PlanActConfig {
   actModelID?: string;
   /** Artifact path to write the plan into (relative to cwd). */
   planArtifactPath?: string;
-  /** Review gate: require user confirmation between plan and act. */
+  /**
+   * Review gate: require user confirmation between plan and act.
+   *
+   * 未接线：本模块至今没有执行消费者（`runPlanPhase`/`PlanActConfig` 只被本文件、
+   * `types.ts` 的类型再导出和 README 提到）。真正在跑的「plan 完成 → 人工确认 → act」
+   * 是接力侧的棒次人工闸：`relay-runs/runner.ts` 的 `stage.requireApproval` +
+   * `awaiting_review` 状态 + `POST /api/relay-runs/:id/review`。
+   */
   requireReview?: boolean;
 }
 

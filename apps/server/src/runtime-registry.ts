@@ -49,6 +49,11 @@ export interface RuntimeAgentCapability {
   engine: string;
   /** 是否声明 headless（cliProfile.headless） */
   declaredHeadless: boolean;
+  /**
+   * 能否当「接力执行」的一棒（preset.relay）。必须显式带出来：
+   * declaredHeadless 只看主 preset，kimi 这类 headless 只在 altPresets 声明的会漏。
+   */
+  relay: boolean;
   /** 实测自动化能力（GenericCliSidecarAdapter.detectCapabilities） */
   detected?: CliCapabilities;
   /** 检测置信度（0-1，detectAllAgents 排序依据） */
@@ -140,6 +145,7 @@ export class RuntimeRegistry {
         protocol: preset?.protocol ?? "generic",
         engine: preset ? engineForProtocol(preset.protocol) : "generic",
         declaredHeadless: preset?.cliProfile?.headless === true,
+        relay: preset?.relay === true,
         error: result.error,
         capabilities: preset?.capabilities,
         vendor: preset?.vendor,
@@ -203,6 +209,7 @@ export class RuntimeRegistry {
       protocol: preset.protocol ?? "generic",
       engine: engineForProtocol(preset.protocol ?? "generic"),
       declaredHeadless: preset.cliProfile?.headless === true,
+      relay: preset.relay === true,
       error: result.error,
       capabilities: preset.capabilities,
       vendor: preset.vendor,

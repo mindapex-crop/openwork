@@ -113,6 +113,7 @@ import {
   resolveCapabilityContext,
   useComposerCapabilityStore,
 } from "@/react-app/domains/session/surface/composer/composer-capability-store";
+import { useSessionExpertStore } from "@/react-app/domains/experts/session-expert-store";
 import { advanceSessionGoalTurn, applyGoalCommand, getSessionGoal } from "@/react-app/domains/session/surface/composer/composer-goal-store";
 import { buildGoalSystemBlock, formatGoalProgress, parseGoalCommand } from "@/react-app/domains/session/surface/composer/composer-goal";
 import { isDesktopProviderBlocked } from "@/app/cloud/desktop-app-restrictions";
@@ -2171,6 +2172,7 @@ export function SessionRoute() {
     workspaceId: string,
     prompt: string,
     attachments?: ComposerAttachment[],
+    summonExpertId?: string,
   ): Promise<void> => {
     const workspace = workspaces.find((item) => item.id === workspaceId);
     if (!workspace) return;
@@ -2185,6 +2187,9 @@ export function SessionRoute() {
       const session = unwrap(
         await workspaceClient.session.create({ directory: workspace.path?.trim() || undefined }),
       );
+      if (summonExpertId) {
+        useSessionExpertStore.getState().bind(session.id, summonExpertId);
+      }
       if (workspaceId === selectedWorkspaceId) {
         void refreshCloudProviderSync("new_chat");
       }
@@ -3051,15 +3056,17 @@ export function SessionRoute() {
           ) : knowledgeRouteActive ? (
             <KnowledgePage onClose={() => navigate("/session")} />
           ) : marketplaceRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
+            <MarketplacePage onClose={() => navigate("/session")} workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt, expertId) => {
+              if (expertId) useComposerCapabilityStore.getState().setExpert(expertId);
+              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt, undefined, expertId);
               else handleChatFirstTask(prompt);
             }}
               onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
             />
           ) : skillsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="skills" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
+            <MarketplacePage onClose={() => navigate("/session")} initialTab="skills" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt, expertId) => {
+              if (expertId) useComposerCapabilityStore.getState().setExpert(expertId);
+              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt, undefined, expertId);
               else handleChatFirstTask(prompt);
             }}
               onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
@@ -3067,8 +3074,9 @@ export function SessionRoute() {
           ) : automationsRouteActive ? (
             <AutomationsPage providerCatalog={providerCatalog} />
           ) : connectorsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="connectors" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
+            <MarketplacePage onClose={() => navigate("/session")} initialTab="connectors" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt, expertId) => {
+              if (expertId) useComposerCapabilityStore.getState().setExpert(expertId);
+              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt, undefined, expertId);
               else handleChatFirstTask(prompt);
             }}
               onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
@@ -3081,8 +3089,9 @@ export function SessionRoute() {
               onOpenSettings={(route) => handleOpenSettings(route, selectedWorkspaceId)}
             />
           ) : expertsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="agents" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
+            <MarketplacePage onClose={() => navigate("/session")} initialTab="agents" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt, expertId) => {
+              if (expertId) useComposerCapabilityStore.getState().setExpert(expertId);
+              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt, undefined, expertId);
               else handleChatFirstTask(prompt);
             }}
               onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}

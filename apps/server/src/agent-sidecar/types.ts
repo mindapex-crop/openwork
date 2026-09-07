@@ -197,6 +197,12 @@ export interface AgentSidecarConfig {
     headlessArgs?: string[];
     /** 支持的结构化输出格式 */
     outputFormats?: Array<"json" | "stream-json" | "ansi">;
+    /**
+     * 按原生会话 ID 续用（DSH resumable sessions 语义）。args 为参数模板，必须含
+     * "{sessionId}" 占位符；执行时替换为注册表里该 agent 的上一次原生会话 ID，
+     * prompt 仍按现有规则追加为末位参数。缺省即每回合冷启动。
+     */
+    resume?: { args: string[] };
   };
   /** 显示名覆盖 */
   displayName?: string;
@@ -225,7 +231,17 @@ export type AgentEvent =
   | { kind: "user-message-chunk"; text: string }
   | { kind: "permission-request"; requestId: string; toolCall: { title: string; options: Array<{ optionId: string; name: string; kind: string }> } }
   | { kind: "stop"; stopReason: string }
-  | { kind: "error"; error: string };
+  | { kind: "error"; error: string }
+  /**
+   * agent 上报的**可恢复**传输通知（如 codex 的 "Reconnecting… x/5"）。
+   * 不是错误：不中断事件流、不参与成败判定；失败时作为原始原因保留（见 cli-agent-session）。
+   */
+  | { kind: "notice"; text: string }
+  /**
+   * 执行流上报 agent 的原生会话 ID（codex thread_id / claude & kimi session_id / ACP sessionId）。
+   * 上层据此落库并在下一回合/下一棒以 resume 模板续用它自己的会话（DSH 式跨 agent 会话获取）。
+   */
+  | { kind: "session-ref"; nativeSessionId: string };
 
 /** 会话句柄 */
 export interface SessionHandle {

@@ -85,9 +85,13 @@ export class AgentTeamHandleImpl implements AgentTeamHandle {
       return member.handle;
     }
 
-    // 计算 agent 的 cwd（worktree 隔离）
+    // 计算 agent 的 cwd：仅在启用 worktree 隔离时申请独立工作树，
+    // 否则必须用团队基准 cwd——隔离关闭时 worktreeManager 会降级成 mkdtemp 临时目录，
+    // 那样 agent 的改动全部落在随机目录里，用户工作区什么都收不到
     const baseCwd = this.startOptionsBase.cwd;
-    const agentCwd = this.worktreeManager.getWorktreeCwd(this.teamId, agentId, baseCwd);
+    const agentCwd = this.config.worktreeIsolation
+      ? this.worktreeManager.getWorktreeCwd(this.teamId, agentId, baseCwd)
+      : baseCwd;
 
     const startOptions: SidecarStartOptions = {
       ...this.startOptionsBase,

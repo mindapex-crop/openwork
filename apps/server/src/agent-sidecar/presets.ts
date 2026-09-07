@@ -128,7 +128,12 @@ export interface AgentPreset extends AgentSidecarConfig {
   };
   /** Whether this CLI agent has plan/act paired execution built-in. */
   planAct?: boolean;
-  /** Whether this CLI agent supports relay/pipeline mode. */
+  /**
+   * 可作为接力执行（relay）的一棒。判据：能 headless 一次性跑完并给出可解析输出——
+   * relay 的每一棒是一次短进程执行，上一棒的输出与工作区改动要作为下一棒的输入，
+   * 跑不完或输出不可解析的 agent 交接下去只会污染后续棒次。
+   * 由 presets.relay-capability 单测与 cliProfile.headless 声明交叉校验。
+   */
   relay?: boolean;
   /** Agent-level goal capability (if absent, inherit from capabilities). */
   goal?: boolean;
@@ -172,6 +177,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   kimi: {
     agentId: "kimi",
+    relay: true,
     label: "Kimi Code",
     vendor: "moonshot",
     homepage: "https://kimi.com/code",
@@ -180,9 +186,12 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
     args: ["acp"],
     capabilities: ACP_DEFAULT_CAPS,
     cliProfile: {
-      // L3 ACP（kimi acp）优先；headless -p 模式实测可用（2026-08-12）
+      // L3 ACP（kimi acp）优先；headless -p 模式实测可用（2026-08-12）。
+      // stream-json（本机实测 0.23.5）：assistant 行给正文，meta 行给 session_id（可续用）。
       headless: true,
-      headlessArgs: ["-p"],
+      headlessArgs: ["--output-format", "stream-json", "-p"],
+      outputFormats: ["stream-json"],
+      resume: { args: ["--output-format", "stream-json", "-S", "{sessionId}", "-p"] },
     },
     installHint: "curl -fsSL https://kimi.com/code/install.sh | bash",
     // kimi CLI 内置默认模型（config.toml default_model），与 opencode 模型选择无关
@@ -198,7 +207,12 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
       {
         protocol: "pty",
         executionMode: "headless-oneshot",
-        cliProfile: { headless: true, headlessArgs: ["-p"] },
+        cliProfile: {
+          headless: true,
+          headlessArgs: ["--output-format", "stream-json", "-p"],
+          outputFormats: ["stream-json"],
+          resume: { args: ["--output-format", "stream-json", "-S", "{sessionId}", "-p"] },
+        },
       },
       {
         protocol: "pty",
@@ -459,6 +473,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   "claude-code": {
     agentId: "claude-code",
+    relay: true,
     label: "Claude Code",
     vendor: "anthropic",
     homepage: "https://docs.anthropic.com/claude/docs/claude-code",
@@ -470,6 +485,9 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
       headless: true,
       headlessArgs: ["-p", "--output-format", "stream-json"],
       outputFormats: ["stream-json", "json"],
+      // 官方文档形态：--resume 带会话 id，stream-json 需 --verbose。
+      // 本机探测判 pty（参数过期，任务 #13），行为级验证暂 blocked，仅声明。
+      resume: { args: ["-p", "--resume", "{sessionId}", "--output-format", "stream-json", "--verbose"] },
     },
     installHint: "npm install -g @anthropic-ai/claude-code",
     preferProtocolOrder: ["headless-oneshot", "pty"],
@@ -485,6 +503,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   codex: {
     agentId: "codex",
+    relay: true,
     label: "Codex",
     vendor: "openai",
     homepage: "https://github.com/openai/codex",
@@ -497,6 +516,8 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
       headless: true,
       headlessArgs: ["exec", "--json"],
       outputFormats: ["json"],
+      // 本机实测 codex-cli 0.144.1：exec resume 续用后仍带上一轮上下文
+      resume: { args: ["exec", "resume", "--json", "{sessionId}"] },
     },
     preferProtocolOrder: ["headless-oneshot", "pty"],
     executionMode: "headless-oneshot",
@@ -511,6 +532,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   "codex-goal": {
     agentId: "codex-goal",
+    relay: true,
     label: "Codex (Goal-Driven)",
     vendor: "openai",
     homepage: "https://github.com/openai/codex",
@@ -523,6 +545,8 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
       headless: true,
       headlessArgs: ["exec", "--json"],
       outputFormats: ["json"],
+      // 本机实测 codex-cli 0.144.1：exec resume 续用后仍带上一轮上下文
+      resume: { args: ["exec", "resume", "--json", "{sessionId}"] },
     },
     preferProtocolOrder: ["headless-oneshot", "pty"],
     executionMode: "headless-oneshot",
@@ -555,6 +579,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   gemini: {
     agentId: "gemini",
+    relay: true,
     label: "Gemini CLI",
     vendor: "google",
     homepage: "https://github.com/google-gemini/gemini-cli",
@@ -706,6 +731,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   "qwen-code": {
     agentId: "qwen-code",
+    relay: true,
     label: "Qwen Code",
     vendor: "alibaba",
     homepage: "https://github.com/QwenLM/qwen-code",
@@ -819,6 +845,7 @@ export const AGENT_PRESETS: Record<string, AgentPreset> = {
 
   aider: {
     agentId: "aider",
+    relay: true,
     label: "Aider",
     vendor: "aider-ai",
     homepage: "https://github.com/Aider-AI/aider",
@@ -1252,6 +1279,19 @@ export function getPreset(agentId: string): AgentPreset {
  */
 export function listPresets(): Array<AgentPreset & { id: string }> {
   return Object.entries(AGENT_PRESETS).map(([id, preset]) => ({ id, ...preset }));
+}
+
+/** preset（含 altPresets 备选）是否声明能 headless 一次性执行 */
+export function isHeadlessCapable(preset: AgentPreset): boolean {
+  if (preset.cliProfile?.headless) return true;
+  return (preset.altPresets ?? []).some((alt) => alt.cliProfile?.headless === true);
+}
+
+/** 可作为接力执行一棒的 agentId（UI 棒次选择器的候选源） */
+export function listRelayCapableAgents(): string[] {
+  return Object.entries(AGENT_PRESETS)
+    .filter(([, preset]) => preset.relay === true && !preset.disabled)
+    .map(([id]) => id);
 }
 
 /** 给定候选（主 preset + altPresets），找到 protocol 匹配的候选并 merge 成完整 preset */

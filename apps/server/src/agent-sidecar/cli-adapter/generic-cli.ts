@@ -225,6 +225,22 @@ export interface CliExecOptions {
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
   path?: string;
+  /**
+   * 续用该 agent 的上一次原生会话（claude --resume / codex exec resume / kimi -S）。
+   * 仅对声明了 cliProfile.resume 且 headless 的 preset 生效；pty 模式忽略。
+   */
+  resumeSessionId?: string;
+}
+
+/**
+ * 把 resume 参数模板里的 `{sessionId}` 占位符替换为真实原生会话 ID。
+ * 模板缺占位符是 preset 配置错误——静默按冷启动跑等于骗用户"续用了"，必须抛。
+ */
+export function applyResumeTemplate(template: readonly string[], sessionId: string): string[] {
+  if (!template.some((arg) => arg.includes("{sessionId}"))) {
+    throw new Error(`resume 模板缺少 {sessionId} 占位符: ${JSON.stringify(template)}`);
+  }
+  return template.map((arg) => arg.replace(/\{sessionId\}/g, sessionId));
 }
 
 // ============================================================
@@ -276,9 +292,18 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
     return caps;
   }
 
-  /** 构建执行参数：headless 用 cliProfile.headlessArgs + prompt；pty 用 config.args */
-  private buildExecArgs(prompt: string, caps: CliCapabilities): string[] {
+  /**
+   * 构建执行参数：
+   * - 带 resumeSessionId 且 preset 声明了 cliProfile.resume → resume 模板 + prompt（续用原生会话）
+   * - headless → cliProfile.headlessArgs + prompt
+   * - pty → config.args（prompt 走 stdin）
+   */
+  private buildExecArgs(prompt: string, caps: CliCapabilities, resumeSessionId?: string): string[] {
     if (this.isHeadless) {
+      const resumeTemplate = this.config.cliProfile?.resume?.args;
+      if (resumeSessionId && resumeTemplate) {
+        return [...applyResumeTemplate(resumeTemplate, resumeSessionId), prompt];
+      }
       const headlessArgs = this.config.cliProfile?.headlessArgs ?? caps.headlessArgs ?? [];
       return [...headlessArgs, prompt];
     }
@@ -335,11 +360,23 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
         for await (const event of parser) events.push(event);
       })();
 
-      const child = spawn(binary, this.buildExecArgs(prompt, caps), {
+      const child = spawn(binary, this.buildExecArgs(prompt, caps, opts.resumeSessionId), {
         cwd: opts.cwd ?? this.config.cwd,
         env: this.buildEnv(opts.env),
         stdio: ["pipe", "pipe", "pipe"],
       });
+
+      // pty 模式：prompt 走 stdin；headless 模式：prompt 已在 argv 里。
+      // 两种都必须关掉 stdin：codex exec 会"Reading additional input from stdin…"
+      // 一直等 EOF，留着管道就是无限挂起（实测 0.144.1）。
+      if (!this.isHeadless) {
+        try {
+          child.stdin?.write(prompt + "\n");
+        } catch {
+          // 写失败由 close/error 路径反映
+        }
+      }
+      child.stdin?.end();
 
       const finish = (err?: Error) => {
         if (settled) return;
@@ -364,11 +401,6 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
         if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
         finish();
       }, timeoutMs);
-
-      // pty 模式：prompt 走 stdin
-      if (!this.isHeadless) {
-        child.stdin?.write(prompt + "\n");
-      }
     });
   }
 
@@ -381,7 +413,7 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
     const binary = this.resolveBinary();
     const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 60_000;
 
-    const child = spawn(binary, this.buildExecArgs(prompt, caps), {
+    const child = spawn(binary, this.buildExecArgs(prompt, caps, opts.resumeSessionId), {
       cwd: opts.cwd ?? this.config.cwd,
       env: this.buildEnv(opts.env),
       stdio: ["pipe", "pipe", "pipe"],
@@ -409,7 +441,8 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
       kill();
     }, timeoutMs);
 
-    // pty 模式：prompt 走 stdin
+    // pty 模式：prompt 走 stdin。两种模式都要收尾：headless 直接 end（codex 等 EOF），
+    // pty 写完这条 prompt 后也 end，进程按输出自然退出。
     if (!this.isHeadless) {
       try {
         child.stdin?.write(prompt + "\n");
@@ -420,6 +453,7 @@ export class GenericCliSidecarAdapter extends BaseSidecarAdapter {
         };
       }
     }
+    child.stdin?.end();
 
     try {
       for await (const event of stdoutIter) {

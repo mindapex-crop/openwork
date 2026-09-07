@@ -2,7 +2,10 @@
  * Relay Sync（接力同步）状态组件（named export RelayStatus）。
  *
  * 展示当前会话的接力同步状态：双方版本 / 待同步数 / 最后同步时间 /
- * relay 事件数，并提供"发起接力"按钮（云下→云上，POST /relay）。
+ * relay 事件数，并提供"发起接力同步"按钮（云下→云上，POST /relay）。
+ *
+ * 这里的 relay 指**端云会话同步**；多个 CLI agent 之间的**接力执行**在
+ * `domains/session/relay-run/`（`/api/relay-runs`），两者只是共用一个词，文案须分开。
  *
  * 不注册路由不挂载（由集成方接入）；文案使用页面级中英字典，
  * 不触碰全局 i18n。
@@ -51,7 +54,7 @@ const RELAY_STATUS_DICT: { zh: RelayStatusDictionary; en: RelayStatusDictionary 
     lastSyncedAt: "最后同步",
     never: "从未",
     relayEvents: "接力事件",
-    relayAction: "发起接力",
+    relayAction: "发起接力同步",
     relaying: "接力中…",
     loading: "同步状态加载中…",
     error: "状态获取失败",
@@ -68,7 +71,7 @@ const RELAY_STATUS_DICT: { zh: RelayStatusDictionary; en: RelayStatusDictionary 
     lastSyncedAt: "Last synced",
     never: "Never",
     relayEvents: "Relay events",
-    relayAction: "Start relay",
+    relayAction: "Start relay sync",
     relaying: "Relaying…",
     loading: "Loading sync status…",
     error: "Failed to load status",

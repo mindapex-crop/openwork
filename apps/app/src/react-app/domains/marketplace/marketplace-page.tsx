@@ -2,43 +2,47 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
-  Globe,
+  Check,
   MessageCircle,
-  MessagesSquare,
   Plug,
   Plus,
-  RefreshCw,
   Search,
   Settings2,
-  Sparkles,
-  Store,
   Unplug,
-  UserRound,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea, ScrollAreaViewport } from "@/components/ui/scroll-area";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { currentLocale } from "../../../i18n";
 import { MCP_QUICK_CONNECT, getMcpServerName } from "@/app/constants";
 import { FRIENDLY_PROVIDER_LABELS } from "@/app/utils";
 import { cn } from "@/lib/utils";
+import { MarbleAvatar } from "@/react-app/design-system/marble-avatar";
 
 import { useOrgMcpConnections } from "../connections/use-org-mcp-connections";
 import { connectionNeedsReconnect } from "../connections/native-provider-connections";
+import { BUILTIN_EXPERT_TEMPLATES } from "../experts/expert-builtin";
 import { ExpertCard } from "../experts/expert-card";
 import { ExpertDetailDialog } from "../experts/expert-detail-dialog";
 import { ExpertFormDialog, type ExpertFormLabels } from "../experts/expert-form";
 import { filterExperts, useExpertsStore } from "../experts/experts-store";
+import {
+  EXPERT_CATEGORIES,
+  buildExpertScenes,
+  filterExpertsByCategory,
+  isBuiltinExpert,
+  sortExperts,
+  type ExpertCategory,
+  type ExpertSort,
+} from "../experts/expert-taxonomy";
 import type { Expert } from "../experts/types";
-import { EXPERT_CATEGORIES, filterExpertsByCategory } from "../experts/expert-taxonomy";
+import { AddSkillDialog, type AddSkillDialogLabels } from "../skills/add-skill-dialog";
 import { SkillMarketplacePage } from "../skills/skill-marketplace-page";
+import { useInstalledSkills } from "../skills/use-installed-skills";
 import { AutomationBuilder } from "../browser/automation-builder";
 import { IM_CONNECTOR_DEFINITIONS, useImConnectorStore } from "../settings/im-connector-store";
-import { formatStatusLabel, formatStatusTone } from "../settings/im-connector-state";
 
 // ---------- Connectors 视图投影（纯逻辑，可测试） ----------
 
@@ -133,36 +137,46 @@ export function buildConnectorView(input: BuildConnectorViewInput): ConnectorVie
 
 const MARKETPLACE_DICT = {
   zh: {
-    "marketplace.title": "能力市场",
-    "marketplace.subtitle": "浏览、安装和管理你工作所需的全部能力 —— 从内置技能到外部连接器，再到自定义智能体。",
+    "marketplace.tabs.agents": "专家",
     "marketplace.tabs.skills": "技能",
     "marketplace.tabs.connectors": "连接器",
-    "marketplace.tabs.agents": "专家应用",
-    "marketplace.tabs.browser": "浏览器自动化",
+    "marketplace.tabs.browser": "自动化",
     "marketplace.browser.title": "浏览器自动化构建器",
     "marketplace.browser.subtitle": "创建、保存和执行浏览器自动化脚本",
-    "marketplace.connectors.searchPlaceholder": "搜索连接器…",
-    "marketplace.connectors.source.all": "全部",
-    "marketplace.connectors.source.im": "IM 消息",
-    "marketplace.connectors.source.third": "第三方集成",
-    "marketplace.connectors.section.mcp": "MCP 连接器",
-    "marketplace.connectors.section.providers": "模型 Provider",
+    "marketplace.experts.searchPlaceholder": "搜索专家职称或描述",
+    "marketplace.experts.myExperts": "我的专家",
+    "marketplace.experts.newExpert": "新建专家",
+    "marketplace.experts.scenes": "精选场景",
+    "marketplace.experts.sort.comprehensive": "综合",
+    "marketplace.experts.sort.hottest": "最热",
+    "marketplace.experts.sort.newest": "最新",
+    "marketplace.experts.emptyTitle": "还没有专家",
+    "marketplace.experts.emptyHint": "创建第一位自定义专家，赋予它专属技能与工作方法。",
+    "marketplace.experts.noMatch": "没有匹配的专家，换个关键词或分类试试。",
+    "marketplace.experts.loadFailed": "加载专家失败：{error}",
+    "marketplace.experts.retry": "重试",
+    "marketplace.experts.deleteConfirm": "确定删除专家「{name}」吗？此操作不可撤销。",
+    "marketplace.skills.searchPlaceholder": "搜索技能",
+    "marketplace.skills.installed": "我安装的 {count}",
+    "marketplace.skills.add": "添加技能",
+    "marketplace.skills.addDialog.title": "添加技能",
+    "marketplace.skills.addDialog.subtitle": "把常用能力打包成自定义技能，安装后随时复用。",
+    "marketplace.skills.addDialog.name": "技能名称",
+    "marketplace.skills.addDialog.namePlaceholder": "例如：weekly-report-writer",
+    "marketplace.skills.addDialog.nameRequired": "请填写技能名称。",
+    "marketplace.skills.addDialog.description": "技能描述",
+    "marketplace.skills.addDialog.descriptionPlaceholder": "一句话说明这个技能做什么",
+    "marketplace.skills.addDialog.descriptionRequired": "请填写技能描述。",
+    "marketplace.skills.addDialog.cancel": "取消",
+    "marketplace.skills.addDialog.add": "添加",
+    "marketplace.connectors.searchPlaceholder": "搜索连接器",
+    "marketplace.connectors.custom": "自定义连接器",
     "marketplace.connectors.status.connected": "已连接",
     "marketplace.connectors.status.needsReconnect": "需要重连",
     "marketplace.connectors.status.available": "可连接",
     "marketplace.connectors.manage": "管理",
     "marketplace.connectors.connect": "连接",
-    "marketplace.connectors.loading": "正在加载连接器…",
-    "marketplace.connectors.refresh": "刷新",
     "marketplace.connectors.empty": "没有匹配的连接器。",
-    "marketplace.agents.searchPlaceholder": "搜索智能体…",
-    "marketplace.agents.newExpert": "新建专家",
-    "marketplace.agents.emptyTitle": "暂无智能体",
-    "marketplace.agents.emptyHint": "创建自定义专家，赋予它专属技能、工具和知识。",
-    "marketplace.agents.loadFailed": "加载智能体失败：{error}",
-    "marketplace.agents.loading": "正在加载智能体…",
-    "marketplace.agents.retry": "重试",
-    "marketplace.agents.count": "{count} 位专家",
     "marketplace.expertForm.titleCreate": "新建专家",
     "marketplace.expertForm.titleEdit": "编辑专家",
     "marketplace.expertForm.subtitle": "配置专家的角色、能力与工作方法。",
@@ -189,36 +203,46 @@ const MARKETPLACE_DICT = {
     "marketplace.expertForm.saveFailed": "保存失败，请重试。",
   },
   en: {
-    "marketplace.title": "Marketplace",
-    "marketplace.subtitle": "Browse, install, and manage every capability you need — from built-in skills to external connectors and custom agents.",
+    "marketplace.tabs.agents": "Experts",
     "marketplace.tabs.skills": "Skills",
     "marketplace.tabs.connectors": "Connectors",
-    "marketplace.tabs.agents": "Expert Apps",
-    "marketplace.tabs.browser": "Browser Automation",
+    "marketplace.tabs.browser": "Automation",
     "marketplace.browser.title": "Browser Automation Builder",
     "marketplace.browser.subtitle": "Create, save, and run browser automation scripts",
-    "marketplace.connectors.searchPlaceholder": "Search connectors…",
-    "marketplace.connectors.source.all": "All",
-    "marketplace.connectors.source.im": "IM messaging",
-    "marketplace.connectors.source.third": "Integrations",
-    "marketplace.connectors.section.mcp": "MCP Connectors",
-    "marketplace.connectors.section.providers": "Model Providers",
+    "marketplace.experts.searchPlaceholder": "Search expert title or description",
+    "marketplace.experts.myExperts": "My Experts",
+    "marketplace.experts.newExpert": "New Expert",
+    "marketplace.experts.scenes": "Featured Scenes",
+    "marketplace.experts.sort.comprehensive": "Top",
+    "marketplace.experts.sort.hottest": "Hottest",
+    "marketplace.experts.sort.newest": "Newest",
+    "marketplace.experts.emptyTitle": "No experts yet",
+    "marketplace.experts.emptyHint": "Create your first custom expert with its own skills and methodology.",
+    "marketplace.experts.noMatch": "No experts match. Try another keyword or category.",
+    "marketplace.experts.loadFailed": "Failed to load experts: {error}",
+    "marketplace.experts.retry": "Retry",
+    "marketplace.experts.deleteConfirm": "Delete expert “{name}”? This cannot be undone.",
+    "marketplace.skills.searchPlaceholder": "Search skills",
+    "marketplace.skills.installed": "Installed {count}",
+    "marketplace.skills.add": "Add Skill",
+    "marketplace.skills.addDialog.title": "Add Skill",
+    "marketplace.skills.addDialog.subtitle": "Package a custom skill you can install and reuse.",
+    "marketplace.skills.addDialog.name": "Skill name",
+    "marketplace.skills.addDialog.namePlaceholder": "e.g., weekly-report-writer",
+    "marketplace.skills.addDialog.nameRequired": "Skill name is required.",
+    "marketplace.skills.addDialog.description": "Description",
+    "marketplace.skills.addDialog.descriptionPlaceholder": "One line about what this skill does",
+    "marketplace.skills.addDialog.descriptionRequired": "Description is required.",
+    "marketplace.skills.addDialog.cancel": "Cancel",
+    "marketplace.skills.addDialog.add": "Add",
+    "marketplace.connectors.searchPlaceholder": "Search connectors",
+    "marketplace.connectors.custom": "Custom Connector",
     "marketplace.connectors.status.connected": "Connected",
     "marketplace.connectors.status.needsReconnect": "Reconnect needed",
     "marketplace.connectors.status.available": "Available",
     "marketplace.connectors.manage": "Manage",
     "marketplace.connectors.connect": "Connect",
-    "marketplace.connectors.loading": "Loading connectors…",
-    "marketplace.connectors.refresh": "Refresh",
     "marketplace.connectors.empty": "No connectors match your search.",
-    "marketplace.agents.searchPlaceholder": "Search agents…",
-    "marketplace.agents.newExpert": "New Expert",
-    "marketplace.agents.emptyTitle": "No agents yet",
-    "marketplace.agents.emptyHint": "Create a custom expert with its own skills, tools, and knowledge.",
-    "marketplace.agents.loadFailed": "Failed to load agents: {error}",
-    "marketplace.agents.loading": "Loading agents…",
-    "marketplace.agents.retry": "Retry",
-    "marketplace.agents.count": "{count} experts",
     "marketplace.expertForm.titleCreate": "New Expert",
     "marketplace.expertForm.titleEdit": "Edit Expert",
     "marketplace.expertForm.subtitle": "Configure the expert's role, capabilities, and methodology.",
@@ -255,17 +279,60 @@ function format(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
 }
 
+// ---------- 精选场景（由真实专家分类聚合，无虚构内容） ----------
+
+const SCENE_GRADIENTS: Record<ExpertCategory, string> = {
+  企业: "from-indigo-500/20 via-indigo-500/5 to-transparent",
+  日常: "from-sky-500/20 via-sky-500/5 to-transparent",
+  学习: "from-emerald-500/20 via-emerald-500/5 to-transparent",
+  效率: "from-amber-500/20 via-amber-500/5 to-transparent",
+  自媒体: "from-rose-500/20 via-rose-500/5 to-transparent",
+  电商: "from-violet-500/20 via-violet-500/5 to-transparent",
+  其他: "from-slate-500/20 via-slate-500/5 to-transparent",
+};
+
+function SceneTile({
+  category,
+  experts,
+  onSelect,
+}: {
+  category: ExpertCategory;
+  experts: readonly Expert[];
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        "flex min-h-36 flex-col rounded-2xl border border-border bg-gradient-to-br p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md",
+        SCENE_GRADIENTS[category],
+      )}
+    >
+      <h4 className="text-base font-semibold text-foreground">{category}</h4>
+      <div className="mt-3 flex flex-1 flex-col justify-end gap-1.5">
+        {experts.map((expert) => (
+          <span key={expert.id} className="flex min-w-0 items-center gap-1.5 text-xs text-foreground/70">
+            <MarbleAvatar seed={expert.name || expert.id} className="size-4 shrink-0" />
+            <span className="truncate">{expert.name}</span>
+          </span>
+        ))}
+      </div>
+    </button>
+  );
+}
+
 // ---------- 页面 ----------
 
-type MarketplaceTab = "skills" | "connectors" | "agents" | "browser";
+type MarketplaceTab = "agents" | "skills" | "connectors" | "browser";
 
 export type MarketplacePageProps = {
   onClose?: () => void;
   initialTab?: MarketplaceTab;
   workspaceRoot?: string;
   client?: unknown;
-  /** 由宿主注入：以给定提示词发起一个真实会话（专家召唤 / 开始任务）。 */
-  onStartTask?: (prompt: string) => void;
+  /** 由宿主注入：以给定提示词发起一个真实会话；expertId 触发会话级专家绑定。 */
+  onStartTask?: (prompt: string, expertId?: string) => void;
   /**
    * 连接器"管理/连接"入口（缺省 no-op）。
    * TODO 联调：由宿主注入打开对应连接配置/授权流程。
@@ -273,15 +340,29 @@ export type MarketplacePageProps = {
   onManageConnector?: (item: ConnectorItem) => void;
 };
 
+const SORT_OPTIONS: readonly ExpertSort[] = ["comprehensive", "hottest", "newest"];
+
 export function MarketplacePage(props: MarketplacePageProps) {
   const dict = pickDict();
   const [activeTab, setActiveTab] = useState<MarketplaceTab>(props.initialTab ?? "agents");
-  const [connectorsSearch, setConnectorsSearch] = useState("");
-  const [connectorsSource, setConnectorsSource] = useState<"all" | "im" | "third">("all");
+
+  // ---- 专家 tab 状态 ----
   const [agentsSearch, setAgentsSearch] = useState("");
   const [agentsCategory, setAgentsCategory] = useState<string>("全部");
+  const [agentsSort, setAgentsSort] = useState<ExpertSort>("comprehensive");
+  const [myExpertsOnly, setMyExpertsOnly] = useState(false);
   const [detailExpert, setDetailExpert] = useState<Expert | null>(null);
-  const [expertDialogOpen, setExpertDialogOpen] = useState(false);
+  const [expertFormOpen, setExpertFormOpen] = useState(false);
+  const [editingExpert, setEditingExpert] = useState<Expert | null>(null);
+
+  // ---- 技能 tab 状态 ----
+  const [skillsQuery, setSkillsQuery] = useState("");
+  const [installedOnly, setInstalledOnly] = useState(false);
+  const [addSkillOpen, setAddSkillOpen] = useState(false);
+  const skills = useInstalledSkills(props.workspaceRoot);
+
+  // ---- 连接器 tab 状态 ----
+  const [connectorsSearch, setConnectorsSearch] = useState("");
 
   // ---- IM 连接器数据 ----
   const imConnectorStates = useImConnectorStore((state) => state.states);
@@ -318,33 +399,42 @@ export function MarketplacePage(props: MarketplacePageProps) {
     [orgConnections.connections],
   );
 
-  const connectorItems = useMemo(() => {
-    const terms = connectorsSearch.trim().toLowerCase();
-    const matches = (item: ConnectorItem) =>
-      !terms || item.name.toLowerCase().includes(terms) || item.description.toLowerCase().includes(terms);
-    return {
-      mcpConnected: connectorView.mcpConnected.filter(matches),
-      mcpNeedsReconnect: connectorView.mcpNeedsReconnect.filter(matches),
-      mcpAvailable: connectorView.mcpAvailable.filter(matches),
-      providers: connectorView.providers.filter(matches),
-    };
-  }, [connectorView, connectorsSearch]);
-
-  // ---- 真实智能体数据（/api/experts，experts-store） ----
-  const experts = useExpertsStore((state) => state.experts);
+  // ---- 真实专家数据（内置模板 + 服务端 /api/experts） ----
+  const serverExperts = useExpertsStore((state) => state.experts);
   const expertsStatus = useExpertsStore((state) => state.status);
   const expertsError = useExpertsStore((state) => state.error);
   const fetchExperts = useExpertsStore((state) => state.fetchExperts);
   const createExpert = useExpertsStore((state) => state.createExpert);
+  const updateExpert = useExpertsStore((state) => state.updateExpert);
+  const deleteExpert = useExpertsStore((state) => state.deleteExpert);
 
   useEffect(() => {
     void fetchExperts();
   }, [fetchExperts]);
 
-  const filteredExperts = useMemo(
-    () => filterExperts(filterExpertsByCategory(experts, agentsCategory), agentsSearch),
-    [experts, agentsSearch, agentsCategory],
+  const allExperts = useMemo<Expert[]>(
+    () => [...BUILTIN_EXPERT_TEMPLATES, ...serverExperts],
+    [serverExperts],
   );
+
+  const scenes = useMemo(() => buildExpertScenes(allExperts), [allExperts]);
+
+  const showScenes = !agentsSearch.trim() && agentsCategory === "全部" && !myExpertsOnly;
+
+  const visibleExperts = useMemo(() => {
+    let list: readonly Expert[] = myExpertsOnly
+      ? allExperts.filter((expert) => !isBuiltinExpert(expert))
+      : allExperts;
+    list = filterExpertsByCategory(list, agentsCategory);
+    list = filterExperts(list, agentsSearch);
+    return sortExperts(list, agentsSort);
+  }, [allExperts, myExpertsOnly, agentsCategory, agentsSearch, agentsSort]);
+
+  const handleDeleteExpert = (expert: Expert) => {
+    const confirmed = globalThis.confirm?.(format(dict["marketplace.experts.deleteConfirm"], { name: expert.name })) ?? true;
+    if (!confirmed) return;
+    void deleteExpert(expert.id);
+  };
 
   const expertFormLabels = useMemo<ExpertFormLabels>(
     () => ({
@@ -376,276 +466,380 @@ export function MarketplacePage(props: MarketplacePageProps) {
     [dict],
   );
 
-  return (
-    <div className="flex h-full flex-col gap-4 px-4 pb-4">
-      <div className="flex flex-col gap-2 pt-2">
-        <div className="flex items-center gap-2">
-          <Store className="size-5 text-primary" />
-          <h1 className="font-heading text-lg font-medium">{dict["marketplace.title"]}</h1>
-          <span className="text-xs text-muted-foreground">
-            {dict["marketplace.tabs.skills"]} · {dict["marketplace.tabs.connectors"]} · {dict["marketplace.tabs.agents"]} · {dict["marketplace.tabs.browser"]}
-          </span>
-        </div>
-        <p className="text-sm text-dls-secondary">{dict["marketplace.subtitle"]}</p>
-      </div>
+  const addSkillLabels = useMemo<AddSkillDialogLabels>(
+    () => ({
+      title: dict["marketplace.skills.addDialog.title"],
+      subtitle: dict["marketplace.skills.addDialog.subtitle"],
+      name: dict["marketplace.skills.addDialog.name"],
+      namePlaceholder: dict["marketplace.skills.addDialog.namePlaceholder"],
+      nameRequired: dict["marketplace.skills.addDialog.nameRequired"],
+      description: dict["marketplace.skills.addDialog.description"],
+      descriptionPlaceholder: dict["marketplace.skills.addDialog.descriptionPlaceholder"],
+      descriptionRequired: dict["marketplace.skills.addDialog.descriptionRequired"],
+      cancel: dict["marketplace.skills.addDialog.cancel"],
+      add: dict["marketplace.skills.addDialog.add"],
+    }),
+    [dict],
+  );
 
+  // ---- 连接器扁平网格（IM + MCP + Provider，全部真实条目） ----
+  const flatConnectors = useMemo(() => {
+    const terms = connectorsSearch.trim().toLowerCase();
+    const matches = (name: string, description: string) =>
+      !terms || name.toLowerCase().includes(terms) || description.toLowerCase().includes(terms);
+
+    const imNames = new Set(IM_CONNECTOR_DEFINITIONS.map((def) => def.name.toLowerCase()));
+    const items: Array<{ key: string; item: ConnectorItem; chat?: boolean }> = [];
+
+    for (const def of IM_CONNECTOR_DEFINITIONS) {
+      if (!matches(def.name, def.description)) continue;
+      const state = imConnectorStates.find((s) => s.id === def.id);
+      items.push({
+        key: `im:${def.id}`,
+        chat: true,
+        item: {
+          id: def.id,
+          name: def.name,
+          description: def.description,
+          kind: "mcp",
+          status: state?.status === "connected" ? "connected" : "available",
+          source: "builtin",
+        },
+      });
+    }
+
+    const mcpGroups: Array<{ list: ConnectorItem[]; chatIds?: ReadonlySet<string> }> = [
+      { list: connectorView.mcpConnected },
+      { list: connectorView.mcpNeedsReconnect },
+      { list: connectorView.mcpAvailable },
+    ];
+    for (const group of mcpGroups) {
+      for (const item of group.list) {
+        if (item.source === "catalog" && imNames.has(item.name.toLowerCase())) continue;
+        if (!matches(item.name, item.description)) continue;
+        items.push({ key: `mcp:${item.id}`, item });
+      }
+    }
+
+    for (const item of connectorView.providers) {
+      if (!matches(item.name, item.description)) continue;
+      items.push({ key: `provider:${item.id}`, item });
+    }
+
+    return items;
+  }, [connectorsSearch, imConnectorStates, connectorView]);
+
+  const sortLabels: Record<ExpertSort, string> = {
+    comprehensive: dict["marketplace.experts.sort.comprehensive"],
+    hottest: dict["marketplace.experts.sort.hottest"],
+    newest: dict["marketplace.experts.sort.newest"],
+  };
+
+  return (
+    <div className="flex h-full flex-col">
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as MarketplaceTab)}
-        className="flex-1 overflow-auto"
+        className="flex h-full min-h-0 flex-col gap-0"
       >
-        <TabsList className="grid w-full grid-cols-4 mb-4">
-          <TabsTrigger value="agents" className="flex items-center gap-2">
-            <Bot className="size-4" />
-            {dict["marketplace.tabs.agents"]}
-          </TabsTrigger>
-          <TabsTrigger value="connectors" className="flex items-center gap-2">
-            <Plug className="size-4" />
-            {dict["marketplace.tabs.connectors"]}
-          </TabsTrigger>
-          <TabsTrigger value="skills" className="flex items-center gap-2">
-            <Sparkles className="size-4" />
-            {dict["marketplace.tabs.skills"]}
-          </TabsTrigger>
-          <TabsTrigger value="browser" className="flex items-center gap-2">
-            <Globe className="size-4" />
-            {dict["marketplace.tabs.browser"]}
-          </TabsTrigger>
-        </TabsList>
+        {/* 顶部：页签 + 右侧按页签切换的搜索/操作区（WorkBuddy 顶栏） */}
+        <div className="flex items-end justify-between gap-4 border-b border-border px-6 pt-2">
+          <TabsList variant="line" className="h-10 shrink-0 gap-1 p-0">
+            <TabsTrigger value="agents" className="h-10 px-3">
+              {dict["marketplace.tabs.agents"]}
+            </TabsTrigger>
+            <TabsTrigger value="skills" className="h-10 px-3">
+              {dict["marketplace.tabs.skills"]}
+            </TabsTrigger>
+            <TabsTrigger value="connectors" className="h-10 px-3">
+              {dict["marketplace.tabs.connectors"]}
+            </TabsTrigger>
+            <TabsTrigger value="browser" className="h-10 px-3">
+              {dict["marketplace.tabs.browser"]}
+            </TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="skills" className="m-0">
-          <SkillMarketplacePage onClose={props.onClose} workspaceRoot={props.workspaceRoot} />
-        </TabsContent>
-
-        <TabsContent value="connectors" className="m-0">
-          <div className="relative mb-4 max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              className="pl-9"
-              placeholder={dict["marketplace.connectors.searchPlaceholder"]}
-              value={connectorsSearch}
-              onChange={(event) => setConnectorsSearch(event.target.value)}
-              aria-label={dict["marketplace.connectors.searchPlaceholder"]}
-            />
-          </div>
-
-          <div className="mb-4 flex gap-1.5">
-            {([
-              { id: "all", label: dict["marketplace.connectors.source.all"] },
-              { id: "im", label: dict["marketplace.connectors.source.im"] },
-              { id: "third", label: dict["marketplace.connectors.source.third"] },
-            ] as const).map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setConnectorsSource(chip.id)}
-                className={cn(
-                  "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                  connectorsSource === chip.id
-                    ? "border-primary/40 bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-6">
-            {(connectorsSource === "all" || connectorsSource === "im") ? (
-            <>
-            {/* IM 连接器（优先展示） */}
-            <div>
-              <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
-                <MessagesSquare size={14} />
-                IM {dict["marketplace.tabs.connectors"]}
-              </h3>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {IM_CONNECTOR_DEFINITIONS.map((def) => {
-                  const state = imConnectorStates.find((s) => s.id === def.id);
-                  const status = state?.status ?? "disconnected";
-                  const Icon = def.icon;
-                  return (
-                    <Card key={def.id} className="rounded-xl bg-card/50 transition-all hover:ring-2 hover:ring-primary/20">
-                      <CardHeader className="pb-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <div className="relative">
-                              <div className={cn(
-                                "flex size-10 items-center justify-center rounded-xl",
-                                status === "connected" ? "bg-primary/10 text-primary" : "bg-muted",
-                              )}>
-                                <Icon className="size-4" />
-                              </div>
-                              <span className={cn(
-                                "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-card",
-                                status === "connected" ? "bg-green-500" : status === "connecting" ? "bg-amber-500" : "bg-muted-foreground/30",
-                              )} />
-                            </div>
-                            <div className="min-w-0">
-                              <CardTitle className="text-sm font-medium">{def.name}</CardTitle>
-                              <p className="mt-0.5 text-[11px] text-muted-foreground">{def.description.slice(0, 20)}…</p>
-                            </div>
-                          </div>
-                          <Badge variant={formatStatusTone(status)} className="text-[10px]">
-                            {formatStatusLabel(status)}
-                          </Badge>
-                        </div>
-                        <CardDescription className="text-xs mt-2 leading-relaxed line-clamp-2">
-                          {def.description}
-                        </CardDescription>
-                      </CardHeader>
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
-            </>
-            ) : null}
-
-            {/* 第三方集成 (MCP) */}
-            {(connectorsSource === "all" || connectorsSource === "third") ? (
-            <>
-            {orgConnections.loading ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {dict["marketplace.connectors.loading"]}
-              </p>
-            ) : (
+          <div className="flex min-w-0 items-center gap-2 pb-1.5">
+            {activeTab === "agents" ? (
               <>
-                <ConnectorSection
-                  title={dict["marketplace.connectors.section.mcp"]}
-                  groups={[
-                    { items: connectorItems.mcpConnected, status: "connected" },
-                    { items: connectorItems.mcpNeedsReconnect, status: "needs_reconnect" },
-                    { items: connectorItems.mcpAvailable, status: "available" },
-                  ]}
-                  dict={dict}
-                  onManage={props.onManageConnector}
+                <HeaderSearch
+                  value={agentsSearch}
+                  onChange={setAgentsSearch}
+                  placeholder={dict["marketplace.experts.searchPlaceholder"]}
                 />
-                <ConnectorSection
-                  title={dict["marketplace.connectors.section.providers"]}
-                  groups={[{ items: connectorItems.providers, status: "available" }]}
-                  dict={dict}
-                  onManage={props.onManageConnector}
-                />
+                <Button
+                  variant={myExpertsOnly ? "default" : "outline"}
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5"
+                  aria-pressed={myExpertsOnly}
+                  onClick={() => setMyExpertsOnly((prev) => !prev)}
+                >
+                  {dict["marketplace.experts.myExperts"]}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5"
+                  onClick={() => {
+                    setEditingExpert(null);
+                    setExpertFormOpen(true);
+                  }}
+                >
+                  <Plus className="size-3.5" />
+                  {dict["marketplace.experts.newExpert"]}
+                </Button>
               </>
-            )}
-            </>
+            ) : null}
+
+            {activeTab === "skills" ? (
+              <>
+                <HeaderSearch
+                  value={skillsQuery}
+                  onChange={setSkillsQuery}
+                  placeholder={dict["marketplace.skills.searchPlaceholder"]}
+                />
+                <Button
+                  variant={installedOnly ? "default" : "outline"}
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5"
+                  aria-pressed={installedOnly}
+                  onClick={() => setInstalledOnly((prev) => !prev)}
+                >
+                  {format(dict["marketplace.skills.installed"], { count: String(skills.installedCount) })}
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5"
+                  onClick={() => setAddSkillOpen(true)}
+                >
+                  <Plus className="size-3.5" />
+                  {dict["marketplace.skills.add"]}
+                </Button>
+              </>
+            ) : null}
+
+            {activeTab === "connectors" ? (
+              <>
+                <HeaderSearch
+                  value={connectorsSearch}
+                  onChange={setConnectorsSearch}
+                  placeholder={dict["marketplace.connectors.searchPlaceholder"]}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5"
+                  onClick={() =>
+                    props.onManageConnector?.({
+                      id: "custom-connector",
+                      name: dict["marketplace.connectors.custom"],
+                      description: "",
+                      kind: "mcp",
+                      status: "available",
+                      source: "catalog",
+                    })
+                  }
+                >
+                  <Plus className="size-3.5" />
+                  {dict["marketplace.connectors.custom"]}
+                </Button>
+              </>
             ) : null}
           </div>
-        </TabsContent>
+        </div>
 
-        <TabsContent value="agents" className="m-0">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                className="pl-9"
-                placeholder={dict["marketplace.agents.searchPlaceholder"]}
-                value={agentsSearch}
-                onChange={(event) => setAgentsSearch(event.target.value)}
-                aria-label={dict["marketplace.agents.searchPlaceholder"]}
-              />
-            </div>
-            <Button variant="outline" size="sm" className="ml-3 gap-1.5 h-9 shrink-0" onClick={() => setExpertDialogOpen(true)}>
-              <Plus className="size-3.5" />
-              {dict["marketplace.agents.newExpert"]}
-            </Button>
-          </div>
-
-          <div className="mb-4 flex flex-wrap gap-1.5">
-            {["全部", ...EXPERT_CATEGORIES].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setAgentsCategory(cat)}
-                className={cn(
-                  "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                  agentsCategory === cat
-                    ? "border-primary/40 bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          {expertsStatus === "error" ? (
-            <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-400">
-              <span>{format(dict["marketplace.agents.loadFailed"], { error: expertsError ?? "" })}</span>
-              <Button variant="outline" size="sm" onClick={() => void fetchExperts()}>
-                {dict["marketplace.agents.retry"]}
-              </Button>
-            </div>
-          ) : null}
-
-          {expertsStatus === "loading" && experts.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">
-              {dict["marketplace.agents.loading"]}
-            </p>
-          ) : null}
-
-          {experts.length === 0 && expertsStatus !== "loading" && expertsStatus !== "error" ? (
-            <div className="flex flex-col items-center justify-center py-16 rounded-xl border border-dashed border-border">
-              <Bot className="size-10 text-muted-foreground mb-3" />
-              <p className="text-sm font-medium text-muted-foreground">{dict["marketplace.agents.emptyTitle"]}</p>
-              <p className="text-xs text-muted-foreground mt-1 max-w-sm text-center">
-                {dict["marketplace.agents.emptyHint"]}
-              </p>
-              <Button variant="outline" size="sm" className="mt-4 gap-1.5 h-9" onClick={() => setExpertDialogOpen(true)}>
-                <Plus className="size-3.5" />
-                {dict["marketplace.agents.newExpert"]}
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <UserRound size={12} />
-                <span>{format(dict["marketplace.agents.count"], { count: String(experts.length) })}</span>
-              </div>
-              {filteredExperts.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground">
-                  {dict["marketplace.agents.searchPlaceholder"]}
-                </div>
-              ) : (
-                <ScrollArea className="max-h-[calc(100vh-320px)]">
-                  <ScrollAreaViewport>
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                      {filteredExperts.map((expert) => (
-                        <ExpertCard key={expert.id} expert={expert} onOpen={(next) => setDetailExpert(next)} />
+        <ScrollArea className="min-h-0 flex-1">
+          <ScrollAreaViewport>
+            {/* ---------------- 专家 ---------------- */}
+            {activeTab === "agents" ? (
+            <div className="m-0">
+              <div className="flex flex-col gap-6 px-6 py-5">
+                {showScenes && scenes.length > 0 ? (
+                  <section className="flex flex-col gap-3">
+                    <h3 className="text-base font-semibold text-foreground">
+                      {dict["marketplace.experts.scenes"]}
+                    </h3>
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                      {scenes.map((scene) => (
+                        <SceneTile
+                          key={scene.category}
+                          category={scene.category}
+                          experts={scene.experts}
+                          onSelect={() => setAgentsCategory(scene.category)}
+                        />
                       ))}
                     </div>
-                  </ScrollAreaViewport>
-                </ScrollArea>
-              )}
-            </div>
-          )}
-        </TabsContent>
+                  </section>
+                ) : null}
 
-        <TabsContent value="browser" className="m-0">
-          <div className="flex flex-col gap-2 pt-2 pb-4">
-            <div>
-              <h2 className="font-heading text-base font-medium">{dict["marketplace.browser.title"]}</h2>
-              <p className="text-sm text-dls-secondary mt-1">{dict["marketplace.browser.subtitle"]}</p>
+                <section className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {["全部", ...EXPERT_CATEGORIES].map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setAgentsCategory(cat)}
+                          className={cn(
+                            "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                            agentsCategory === cat
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                          )}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {SORT_OPTIONS.map((sort) => (
+                        <button
+                          key={sort}
+                          type="button"
+                          onClick={() => setAgentsSort(sort)}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                            agentsSort === sort
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {sortLabels[sort]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {expertsStatus === "error" ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-400">
+                      <span>{format(dict["marketplace.experts.loadFailed"], { error: expertsError ?? "" })}</span>
+                      <Button variant="outline" size="sm" onClick={() => void fetchExperts()}>
+                        {dict["marketplace.experts.retry"]}
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {myExpertsOnly && visibleExperts.length === 0 && allExperts.filter((e) => !isBuiltinExpert(e)).length === 0 ? (
+                    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border py-16">
+                      <Bot className="mb-3 size-10 text-muted-foreground" />
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {dict["marketplace.experts.emptyTitle"]}
+                      </p>
+                      <p className="mt-1 max-w-sm text-center text-xs text-muted-foreground">
+                        {dict["marketplace.experts.emptyHint"]}
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-4 h-9 gap-1.5"
+                        onClick={() => {
+                          setEditingExpert(null);
+                          setExpertFormOpen(true);
+                        }}
+                      >
+                        <Plus className="size-3.5" />
+                        {dict["marketplace.experts.newExpert"]}
+                      </Button>
+                    </div>
+                  ) : visibleExperts.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+                      {dict["marketplace.experts.noMatch"]}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                      {visibleExperts.map((expert) =>
+                        isBuiltinExpert(expert) ? (
+                          <ExpertCard
+                            key={expert.id}
+                            expert={expert}
+                            onOpen={(next) => setDetailExpert(next)}
+                          />
+                        ) : (
+                          <ExpertCard
+                            key={expert.id}
+                            expert={expert}
+                            onOpen={(next) => setDetailExpert(next)}
+                            onEdit={(next) => {
+                              setEditingExpert(next);
+                              setExpertFormOpen(true);
+                            }}
+                            onDelete={handleDeleteExpert}
+                          />
+                        ),
+                      )}
+                    </div>
+                  )}
+                </section>
+              </div>
             </div>
-            <div className="flex-1 min-h-[500px]">
-              <AutomationBuilder />
+            ) : null}
+
+            {/* ---------------- 技能 ---------------- */}
+            {activeTab === "skills" ? (
+              <SkillMarketplacePage query={skillsQuery} installedOnly={installedOnly} skills={skills} />
+            ) : null}
+
+            {/* ---------------- 连接器 ---------------- */}
+            {activeTab === "connectors" ? (
+            <div className="m-0">
+              <div className="flex flex-col gap-4 px-6 py-5">
+                {flatConnectors.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+                    {dict["marketplace.connectors.empty"]}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                    {flatConnectors.map(({ key, item, chat }) => (
+                      <ConnectorCard
+                        key={key}
+                        item={item}
+                        chat={chat}
+                        connectLabel={dict["marketplace.connectors.connect"]}
+                        manageLabel={dict["marketplace.connectors.manage"]}
+                        connectedLabel={dict["marketplace.connectors.status.connected"]}
+                        reconnectLabel={dict["marketplace.connectors.status.needsReconnect"]}
+                        onManage={props.onManageConnector}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </TabsContent>
+            ) : null}
+
+            {/* ---------------- 浏览器自动化 ---------------- */}
+            {activeTab === "browser" ? (
+            <div className="m-0">
+              <div className="flex flex-col gap-2 px-6 pb-4 pt-4">
+                <div>
+                  <h2 className="font-heading text-base font-medium">{dict["marketplace.browser.title"]}</h2>
+                  <p className="mt-1 text-sm text-dls-secondary">{dict["marketplace.browser.subtitle"]}</p>
+                </div>
+                <div className="min-h-[500px] flex-1">
+                  <AutomationBuilder />
+                </div>
+              </div>
+            </div>
+            ) : null}
+          </ScrollAreaViewport>
+        </ScrollArea>
       </Tabs>
 
+      {/* 专家表单（新建 / 编辑） */}
       <ExpertFormDialog
-        open={expertDialogOpen}
-        onOpenChange={setExpertDialogOpen}
+        open={expertFormOpen}
+        onOpenChange={setExpertFormOpen}
         labels={expertFormLabels}
+        initial={editingExpert}
         onSubmit={async (input) => {
-          await createExpert(input);
-          setExpertDialogOpen(false);
+          if (editingExpert) await updateExpert(editingExpert.id, input);
+          else await createExpert(input);
+          setExpertFormOpen(false);
+          setEditingExpert(null);
         }}
       />
 
+      {/* 专家详情（召唤入口） */}
       <ExpertDetailDialog
         expert={detailExpert}
         open={detailExpert !== null}
@@ -655,140 +849,145 @@ export function MarketplacePage(props: MarketplacePageProps) {
         workspaceRoot={props.workspaceRoot}
         onStartTask={props.onStartTask}
       />
+
+      {/* 添加自定义技能 */}
+      <AddSkillDialog
+        open={addSkillOpen}
+        onOpenChange={setAddSkillOpen}
+        labels={addSkillLabels}
+        onAdd={(entry) => skills.install(entry)}
+      />
     </div>
   );
 }
 
-// ---------- Connectors 展示 ----------
+// ---------- 顶部搜索框 ----------
 
-function ConnectorSection({
-  title,
-  groups,
-  dict,
-  onManage,
+function HeaderSearch({
+  value,
+  onChange,
+  placeholder,
 }: {
-  title: string;
-  groups: Array<{ items: ConnectorItem[]; status: ConnectorStatus }>;
-  dict: MarketplaceDict;
-  onManage?: (item: ConnectorItem) => void;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
 }) {
-  const visible = groups.flatMap((group) =>
-    group.items.map((item) => ({ item, status: group.status })),
-  );
-
   return (
-    <div>
-      <h3 className="mb-2 text-sm font-medium">{title}</h3>
-      {visible.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-          {dict["marketplace.connectors.empty"]}
-        </p>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {visible.map(({ item, status }) => (
-            <ConnectorCard
-              key={`${item.kind}:${item.id}`}
-              item={item}
-              statusLabel={statusLabel(dict, status)}
-              actionLabel={status === "available" ? dict["marketplace.connectors.connect"] : dict["marketplace.connectors.manage"]}
-              onManage={onManage}
-            />
-          ))}
-        </div>
-      )}
+    <div className="relative w-56 max-w-full">
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        className="h-9 pl-9"
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={placeholder}
+      />
     </div>
   );
 }
 
-function statusLabel(dict: MarketplaceDict, status: ConnectorStatus): string {
-  switch (status) {
-    case "connected":
-      return dict["marketplace.connectors.status.connected"];
-    case "needs_reconnect":
-      return dict["marketplace.connectors.status.needsReconnect"];
-    case "available":
-      return dict["marketplace.connectors.status.available"];
-  }
-}
+// ---------- 连接器卡片（WorkBuddy 扁平网格样式） ----------
 
 function ConnectorCard({
   item,
-  statusLabel: statusText,
-  actionLabel,
+  chat,
+  connectLabel,
+  manageLabel,
+  connectedLabel,
+  reconnectLabel,
   onManage,
 }: {
   item: ConnectorItem;
-  statusLabel: string;
-  actionLabel: string;
+  chat?: boolean;
+  connectLabel: string;
+  manageLabel: string;
+  connectedLabel: string;
+  reconnectLabel: string;
   onManage?: (item: ConnectorItem) => void;
 }) {
   const isConnected = item.status === "connected";
   const needsReconnect = item.status === "needs_reconnect";
   const isAvailable = item.status === "available";
   const Icon = item.kind === "provider" ? Bot : item.source === "org" ? Plug : Unplug;
+  const actionLabel = isAvailable ? connectLabel : manageLabel;
 
   return (
-    <Card className="rounded-xl bg-card/50 transition-all hover:ring-2 hover:ring-primary/20">
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="relative">
-              <div className={cn(
-                "flex size-10 items-center justify-center rounded-xl",
-                isConnected ? "bg-primary/10 text-primary" : "bg-muted",
-              )}>
-                {item.iconSrc ? (
-                  <img src={item.iconSrc} alt="" loading="lazy" className="size-5 object-contain" />
-                ) : (
-                  <Icon className="size-4" />
-                )}
-              </div>
-              <span className={cn(
-                "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-card",
-                isConnected ? "bg-green-500" : needsReconnect ? "bg-amber-500" : "bg-muted-foreground/30",
-              )} />
-            </div>
-            <div className="min-w-0">
-              <CardTitle className="text-sm font-medium">{item.name}</CardTitle>
-              <p className="mt-0.5 text-[11px] text-muted-foreground capitalize">{item.kind === "mcp" ? "MCP" : "Provider"}</p>
-            </div>
-          </div>
-          {isAvailable ? (
-            <button
-              type="button"
-              onClick={() => onManage?.(item)}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
-              aria-label={actionLabel}
-              title={actionLabel}
-            >
-              <Plus className="size-3.5" />
-            </button>
-          ) : isConnected ? (
-            <button
-              type="button"
-              onClick={() => onManage?.(item)}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-              aria-label={actionLabel}
-              title={actionLabel}
-            >
-              <MessageCircle className="size-3.5" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onManage?.(item)}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-              aria-label={actionLabel}
-              title={statusText}
-            >
-              <Settings2 className="size-3.5" />
-            </button>
-          )}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onManage?.(item)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onManage?.(item);
+        }
+      }}
+      className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md"
+    >
+      <div
+        className={cn(
+          "flex size-10 shrink-0 items-center justify-center rounded-xl",
+          isConnected ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+        )}
+      >
+        {item.iconSrc ? (
+          <img src={item.iconSrc} alt="" loading="lazy" className="size-5 object-contain" />
+        ) : (
+          <Icon className="size-4.5" />
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <h4 className="truncate text-sm font-medium text-foreground">{item.name}</h4>
+          {isConnected ? (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-green-500"
+              title={connectedLabel}
+              aria-label={connectedLabel}
+            />
+          ) : null}
+          {needsReconnect ? (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-amber-500"
+              title={reconnectLabel}
+              aria-label={reconnectLabel}
+            />
+          ) : null}
+          {chat ? <MessageCircle className="size-3 shrink-0 text-muted-foreground" /> : null}
         </div>
-        <CardDescription className="text-xs mt-2 leading-relaxed line-clamp-2">
+        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
           {item.description || "—"}
-        </CardDescription>
-      </CardHeader>
-    </Card>
+        </p>
+      </div>
+
+      {isAvailable ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onManage?.(item);
+          }}
+          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/90"
+          aria-label={actionLabel}
+          title={actionLabel}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onManage?.(item);
+          }}
+          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+          aria-label={actionLabel}
+          title={isConnected ? connectedLabel : reconnectLabel}
+        >
+          {isConnected ? <Check className="size-3.5" /> : <Settings2 className="size-3.5" />}
+        </button>
+      )}
+    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 
 import { useDeviceStore } from "../src/react-app/domains/devices/device-store";
 
@@ -124,5 +124,30 @@ describe("useDeviceStore — 多设备远程控制前端 store", () => {
     await useDeviceStore.getState().fetchDevices();
     expect(useDeviceStore.getState().devices).toEqual([]);
     expect(useDeviceStore.getState().error).toBeNull();
+  });
+});
+
+// bun 的 mock.module 是文件级的：这条用例放在最后，不影响上面的用例。
+mock.module("../src/react-app/shell/openwork-connection", () => ({
+  resolveOpenworkConnection: async () => ({
+    normalizedBaseUrl: "http://127.0.0.1:8778",
+    resolvedToken: "owner-token",
+    resolvedHostToken: "",
+    hostInfo: null,
+    source: "desktop-runtime" as const,
+  }),
+  resolveServerApiBaseUrl: async () => "http://127.0.0.1:8778",
+}));
+
+describe("useDeviceStore — 传输层", () => {  test("请求打到解析出的 server origin 并带 Bearer client token", async () => {
+    const seen: Array<{ url: string; authorization: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });
+      return { ok: true, status: 200, json: async () => ({ devices: [] }) } as unknown as Response;
+    }) as typeof fetch;
+
+    await useDeviceStore.getState().fetchDevices();
+
+    expect(seen).toEqual([{ url: "http://127.0.0.1:8778/api/devices", authorization: "Bearer owner-token" }]);
   });
 });

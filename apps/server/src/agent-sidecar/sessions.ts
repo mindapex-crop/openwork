@@ -158,7 +158,10 @@ export async function* runAcpPrompt(
     return;
   }
 
-  // 2. 异步发 prompt（不等返回，因为我们要边收 update 边 yield）
+  // 2. 上报原生会话 ID（仅捕获；ACP session/load 恢复刻意不在本期范围）
+  yield { kind: "session-ref", nativeSessionId: session.sessionId };
+
+  // 3. 异步发 prompt（不等返回，因为我们要边收 update 边 yield）
   //
   // promptSettled 用于让 nextUpdate 知道 prompt 是否已结束，
   // promptResult 在 await promptPromise 后用类型守卫拿到。
@@ -179,7 +182,7 @@ export async function* runAcpPrompt(
       };
     });
 
-  // 3. 轮询 nextUpdate()，转成 AgentEvent yield
+  // 4. 轮询 nextUpdate()，转成 AgentEvent yield
   //
   // 每次迭代把 timeout 的剩余时间作为 Promise.race 的一支，
   // 防止 nextUpdate() 永久阻塞导致 timeout 检查无法触发。
@@ -248,7 +251,7 @@ export async function* runAcpPrompt(
     }
   }
 
-  // 4. 等待 promptPromise 最终 settle，发 stop 或 error
+  // 5. 等待 promptPromise 最终 settle，发 stop 或 error
   //
   // 注意：TypeScript 的控制流分析无法跨闭包追踪 `promptResult` 的赋值，
   // 即使在 `await promptPromise` 之后，`promptResult` 仍被推断为初始类型 `null`。

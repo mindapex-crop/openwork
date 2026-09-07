@@ -73,8 +73,16 @@ export class ChatRelayService {
     this.adapterFactory = options.adapterFactory;
   }
 
-  /** 路由一条入站消息：@ 的第一个 agent 执行，回复可接力 */
-  async route(channel: ChatChannelAdapter, message: ChatMessage): Promise<ChatRouteResult | null> {
+  /**
+   * 路由一条入站消息：@ 的第一个 agent 执行，回复可接力。
+   * options.cwd 用于把执行目录钉在该通道显式登记的工作区（入站回调必须显式传）。
+   */
+  async route(
+    channel: ChatChannelAdapter,
+    message: ChatMessage,
+    options: { cwd?: string } = {},
+  ): Promise<ChatRouteResult | null> {
+    const cwd = options.cwd ?? this.cwd;
     const target = this.resolveTarget(message);
     if (!target) {
       // I1: 未提及任何可用 agent → 不响应
@@ -119,7 +127,7 @@ export class ChatRelayService {
       try {
         for await (const event of runAgentPrompt({
           adapter,
-          cwd: this.cwd,
+          cwd,
           prompt: currentPrompt,
           timeoutMs: this.timeoutMs,
         })) {

@@ -89,6 +89,7 @@ import { registerOperationRoutes } from "./routes/operations.js";
 import { addRoute, matchRoute, type AuthMode, type RequestContext, type Route } from "./routes/registry.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerRelaySyncRoutes } from "./routes/relay-sync.js";
+import { registerRelayRunsRoutes } from "./routes/relay-runs.js";
 import { registerDeviceRoutes } from "./routes/devices.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
@@ -105,7 +106,12 @@ import { registerAgentRoutes } from "./routes/agents.js";
 import { registerExpertRoutes } from "./routes/experts.js";
 import { RuntimeRegistry } from "./runtime-registry.js";
 import { getGlobalAgentScanner } from "./agent-scanner.js";
-import { isCliAgentId, runCliAgentPrompt } from "./cli-agent-session.js";
+import { isCliAgentId, runCliAgentPrompt, hydrateCliSessionsFromPersistence } from "./cli-agent-session.js";
+import {
+  SqliteCliSessionPersistence,
+  cliSessionsDbPath,
+  configureCliSessionPersistence,
+} from "./cli-session-persistence.js";
 import { WorktreeService } from "./worktree/worktree-service.js";
 import { ChatRelayService } from "./chat/chat-relay.js";
 import { InMemoryChatChannel } from "./chat/channels/in-memory.js";
@@ -2262,6 +2268,22 @@ async function createRoutes(
   registerWorktreeRoutes({ routes, service: worktreeService, jsonResponse, readJsonBody });
   registerChatRoutes({ routes, channels: chatChannels, relay: chatRelay, jsonResponse, readJsonBody });
   registerChatChannelsRoutes({ routes, store: chatChannelStore, channels: chatChannels, relay: chatRelay, jsonResponse, readJsonBody });
+  // CLI 会话持久化（DSH「model-visible means logged」）：接 sqlite 并水合历史会话。
+  // 打开失败即退回纯内存现状，但日志说清楚——不装作在持久化。
+  try {
+    configureCliSessionPersistence(await SqliteCliSessionPersistence.open(cliSessionsDbPath(config)));
+    const hydrated = await hydrateCliSessionsFromPersistence();
+    if (hydrated > 0) {
+      // eslint-disable-next-line no-console
+      console.log(`[cli-agent] hydrated ${hydrated} persisted session(s) from disk`);
+    }
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[cli-agent] session persistence DISABLED (memory-only): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
   registerTrajectoryRoutes({
     routes,
     config,
@@ -2302,6 +2324,18 @@ async function createRoutes(
     createWorkspaceOpencodeClient,
     resolveWorkspace,
     unwrapOpencodeResult,
+  });
+
+  // Relay Runs（接力执行）：多个 CLI agent 在同一会话上按棒次交接执行。
+  registerRelayRunsRoutes({
+    routes,
+    config,
+    jsonResponse,
+    readJsonBody,
+    ensureWritable,
+    requireClientScope,
+    resolveWorkspace,
+    probeStage: (agentId) => runtimeRegistry.get(agentId),
   });
 
   registerDeviceRoutes({

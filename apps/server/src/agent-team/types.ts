@@ -21,6 +21,7 @@ import type {
   SidecarCapabilities,
   SidecarHandle,
 } from "../agent-sidecar/types.js";
+import type { RelayHandoffContext, WorkspaceChanges } from "./relay-execution.js";
 import type { MergeOptions, MergeResult, WorktreeDiff } from "./worktree-manager.js";
 
 // Re-export for downstream consumers
@@ -36,6 +37,7 @@ export type { SshTunnelConfig, SshTunnelHandle } from "./ssh-relay.js";
 export type { CloudContextEntry, CloudSessionState, CloudContextHandle, CloudContextStoreOptions } from "./cloud-context.js";
 export type { TeamStrategyId, TeamStrategyMeta, TeamStrategyConfig } from "./team-strategies.js";
 export type { HarnessKind, HarnessCapabilities, HarnessHealth, HarnessDefinition } from "./harness-environment.js";
+export type { RelayHandoffContext, WorkspaceChanges, WorkspaceChange, WorkspaceSnapshot } from "./relay-execution.js";
 
 // ============================================================
 // Team 成员与配置
@@ -155,6 +157,11 @@ export interface RelayInput {
   stages: string[];
   /** 每阶段超时（毫秒），0 表示不超时 */
   stageTimeoutMs?: number;
+  /**
+   * 交接装配钩子。给定本棒上下文（含上一棒的工作区改动），产出下一棒的 prompt。
+   * 缺省时沿用「上一棒输出原样作为下一棒输入」的裸文本接力。
+   */
+  buildHandoff?: (ctx: RelayHandoffContext) => string;
 }
 
 /**
@@ -217,7 +224,7 @@ export type FanOutEvent =
 export type RelayStageEvent =
   | { kind: "stage-started"; pipelineId: string; stageIndex: number; agentId: string; input: string }
   | { kind: "stage-event"; pipelineId: string; stageIndex: number; agentId: string; event: AgentEvent }
-  | { kind: "stage-completed"; pipelineId: string; stageIndex: number; agentId: string; output: string }
+  | { kind: "stage-completed"; pipelineId: string; stageIndex: number; agentId: string; output: string; changes?: WorkspaceChanges }
   | { kind: "stage-failed"; pipelineId: string; stageIndex: number; agentId: string; error: string }
   | { kind: "pipeline-completed"; pipelineId: string; finalOutput: string };
 

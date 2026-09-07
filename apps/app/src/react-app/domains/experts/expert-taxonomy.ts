@@ -30,6 +30,63 @@ export function filterExpertsByCategory(experts: readonly Expert[], category: st
   return experts.filter((expert) => normalizeExpertCategory(expert.category) === category);
 }
 
+/** 内置专家模板的 id 前缀（见 expert-builtin）。 */
+export const BUILTIN_EXPERT_ID_PREFIX = "builtin-";
+
+export function isBuiltinExpert(expert: Pick<Expert, "id">): boolean {
+  return expert.id.startsWith(BUILTIN_EXPERT_ID_PREFIX);
+}
+
+/** 精选场景 tile：按分类聚合真实专家，供首屏横向场景区展示。 */
+export type ExpertScene = {
+  category: ExpertCategory;
+  experts: Expert[];
+};
+
+/**
+ * 把专家按分类聚合为精选场景（只保留有专家的分类，按专家数降序）。
+ * 每个场景最多保留 `maxPerScene` 位专家用于展示。
+ */
+export function buildExpertScenes(
+  experts: readonly Expert[],
+  maxPerScene = 3,
+  maxScenes = 5,
+): ExpertScene[] {
+  const byCategory = new Map<ExpertCategory, Expert[]>();
+  for (const expert of experts) {
+    const category = normalizeExpertCategory(expert.category);
+    const bucket = byCategory.get(category);
+    if (bucket) bucket.push(expert);
+    else byCategory.set(category, [expert]);
+  }
+  return [...byCategory.entries()]
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, maxScenes)
+    .map(([category, bucket]) => ({ category, experts: bucket.slice(0, maxPerScene) }));
+}
+
+export type ExpertSort = "comprehensive" | "hottest" | "newest";
+
+/**
+ * 专家排序（全部基于真实字段，不展示任何虚构指标）：
+ * - comprehensive：保持传入的策展顺序；
+ * - hottest：按绑定技能数降序（能力越丰富越靠前）；
+ * - newest：用户自建专家（非内置模板）优先，其余保持原顺序。
+ */
+export function sortExperts(experts: readonly Expert[], sort: ExpertSort): Expert[] {
+  const list = [...experts];
+  switch (sort) {
+    case "comprehensive":
+      return list;
+    case "hottest":
+      return list.sort((a, b) => b.skills.length - a.skills.length);
+    case "newest":
+      return list.sort(
+        (a, b) => Number(isBuiltinExpert(a)) - Number(isBuiltinExpert(b)),
+      );
+  }
+}
+
 /** 详情弹窗 "开始任务" 的 3 条建议提示（纯函数，可测）。 */
 export function expertStartSuggestions(expert: Expert): string[] {
   const focus = expert.name || "这项任务";

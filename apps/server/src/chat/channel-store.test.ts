@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerConfig } from "../types.js";
-import { createChatChannelStore, type ChatChannelConfig } from "./channel-store.js";
+import { createChatChannelStore, normalizeAllowedConversations, type ChatChannelConfig } from "./channel-store.js";
 
 const roots: string[] = [];
 const previousRuntimeDb = process.env.OPENWORK_RUNTIME_DB;
@@ -46,6 +46,13 @@ async function tempConfig(): Promise<ServerConfig> {
   roots.push(root);
   process.env.OPENWORK_RUNTIME_DB = join(root, "runtime.sqlite");
   return serverConfig(root);
+}
+
+/** 直接改底层表用（验证迁移与坏数据），未走 tempConfig 时报错而不是静默断言 */
+function runtimeDbFile(): string {
+  const path = process.env.OPENWORK_RUNTIME_DB;
+  if (!path) throw new Error("OPENWORK_RUNTIME_DB is not set — call tempConfig() first");
+  return path;
 }
 
 const SAMPLE: ChatChannelConfig = {
@@ -111,5 +118,78 @@ describe("chat channel store", () => {
     const saved = await storeB.get("wecom");
     expect(saved?.webhookUrl).toBe(SAMPLE.webhookUrl);
     expect(saved?.enabled).toBe(true);
+  });
+
+  test("round-trips the inbound security columns", async () => {
+    const store = createChatChannelStore(await tempConfig());
+    await store.save({
+      ...SAMPLE,
+      inboundSecret: "signing-secret",
+      allowedConversations: ["C1", "C1", " C2 "],
+      workspaceId: "ws_main",
+      updatedAt: 0,
+    });
+    const saved = await store.get("wecom");
+    expect(saved?.inboundSecret).toBe("signing-secret");
+    expect(saved?.allowedConversations).toEqual(["C1", "C2"]);
+    expect(saved?.workspaceId).toBe("ws_main");
+  });
+
+  test("normalizeAllowedConversations keeps strings only, trimmed and deduped", () => {
+    const input: unknown[] = ["C1", " C1 ", "", "C2", 7, null, { id: "C3" }];
+    expect(normalizeAllowedConversations(input)).toEqual(["C1", "C2"]);
+    expect(normalizeAllowedConversations("not-an-array")).toEqual([]);
+  });
+
+  test("omitted security columns read back as unset", async () => {
+    const store = createChatChannelStore(await tempConfig());
+    await store.save({ ...SAMPLE, updatedAt: 0 });
+    const saved = await store.get("wecom");
+    expect(saved?.inboundSecret).toBeUndefined();
+    expect(saved?.allowedConversations).toBeUndefined();
+    expect(saved?.workspaceId).toBeUndefined();
+  });
+
+  test("I4: an undecodable allowlist reads as empty instead of allowing everything", async () => {
+    const config = await tempConfig();
+    const store = createChatChannelStore(config);
+    await store.save({ ...SAMPLE, allowedConversations: ["C1"], updatedAt: 0 });
+    const { Database } = await import("bun:sqlite");
+    const sqlite = new Database(runtimeDbFile(), { create: true });
+    sqlite.run("UPDATE chat_channel_configs SET allowed_conversations = ?", ["not-json["]);
+    sqlite.close();
+    const reopened = createChatChannelStore(config);
+    expect((await reopened.get("wecom"))?.allowedConversations).toBeUndefined();
+  });
+
+  test("I4: an old-schema database is migrated on first touch", async () => {
+    const config = await tempConfig();
+    const { Database } = await import("bun:sqlite");
+    const sqlite = new Database(runtimeDbFile(), { create: true });
+    sqlite.run(`
+CREATE TABLE IF NOT EXISTS chat_channel_configs (
+  channel_id TEXT PRIMARY KEY NOT NULL,
+  webhook_url TEXT NOT NULL,
+  token TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+)
+`);
+    sqlite.run(
+      "INSERT INTO chat_channel_configs (channel_id, webhook_url, token, enabled, updated_at) VALUES (?, ?, ?, ?, ?)",
+      ["slack", "https://hooks.slack.com/legacy", "legacy-token", 1, 1_700_000_000_000],
+    );
+    sqlite.close();
+
+    const store = createChatChannelStore(config);
+    const legacy = await store.get("slack");
+    expect(legacy?.token).toBe("legacy-token");
+    expect(legacy?.inboundSecret).toBeUndefined();
+
+    await store.save({ ...legacy!, channelId: "slack", inboundSecret: "s2", workspaceId: "ws", updatedAt: 0 });
+    const migrated = await store.get("slack");
+    expect(migrated?.inboundSecret).toBe("s2");
+    expect(migrated?.workspaceId).toBe("ws");
+    expect(migrated?.webhookUrl).toBe("https://hooks.slack.com/legacy");
   });
 });

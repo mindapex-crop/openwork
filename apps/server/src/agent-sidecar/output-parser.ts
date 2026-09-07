@@ -271,6 +271,13 @@ class NoneParser implements OutputParser {
 export function mapJsonlToEvent(obj: unknown, _agentId?: string): AgentEvent | null {
   if (typeof obj !== "object" || obj === null) return null;
   const record = obj as Record<string, unknown>;
+
+  // 原生会话 ID 捕获（跨 agent 会话获取的第一环）：
+  // claude init / kimi meta resume-hint 带 session_id，codex thread.started 带 thread_id。
+  // 这些行本身不承载答案文本（kimi hint 的提示文本刻意丢弃），优先于类型 switch。
+  const nativeSessionId = pickNativeSessionId(record);
+  if (nativeSessionId) return { kind: "session-ref", nativeSessionId };
+
   const type = typeof record.type === "string" ? record.type : typeof record.kind === "string" ? record.kind : "";
   const text = typeof record.text === "string" ? record.text : typeof record.content === "string" ? record.content : "";
 
@@ -312,15 +319,66 @@ export function mapJsonlToEvent(obj: unknown, _agentId?: string): AgentEvent | n
           options: Array.isArray(record.options) ? (record.options as Array<{ optionId: string; name: string; kind: string }>) : [],
         },
       };
+    case "item.completed": {
+      // codex 0.144：回答在 item.{type:"agent_message",text}
+      const item = record.item;
+      if (item && typeof item === "object") {
+        const entry = item as Record<string, unknown>;
+        if (entry.type === "agent_message" && typeof entry.text === "string") {
+          return { kind: "agent-message-chunk", text: entry.text };
+        }
+      }
+      return null;
+    }
+    case "turn.completed":
+      return { kind: "stop", stopReason: "end_turn" };
+    case "turn.failed": {
+      const detail =
+        record.error && typeof record.error === "object" && "message" in record.error
+          ? String((record.error as { message: unknown }).message)
+          : JSON.stringify(record.error ?? record);
+      return { kind: "error", error: `turn failed: ${detail}` };
+    }
     case "stop":
     case "end":
       return { kind: "stop", stopReason: String(record.stopReason ?? record.reason ?? "end") };
-    case "error":
+    case "error": {
+      // 只有 message 的行是 agent 的可恢复传输通知（codex 重连等）→ notice，不判失败；
+      // 带 error 字段的（含执行层合成的 prompt timeout）保持致命。
+      if (typeof record.error !== "string" && typeof record.message === "string") {
+        return { kind: "notice", text: record.message };
+      }
       return { kind: "error", error: String(record.error ?? record.message ?? "unknown error") };
+    }
     default:
       // 未识别的 type，作为 message chunk 转发
       return text ? { kind: "agent-message-chunk", text } : null;
   }
+}
+
+// ============================================================
+// 原生会话 ID 提取
+// ============================================================
+
+/**
+ * 只认「声明会话身份」的三种实测形态：
+ * - codex 0.144：`{"type":"thread.started","thread_id":...}`
+ * - kimi 0.23 stream-json：`{"role":"meta","type":"session.resume_hint","session_id":...}`
+ * - claude stream-json：`{"type":"system","subtype":"init","session_id":...}`
+ *
+ * 刻意不做"任意带 session_id 的行"泛化：claude 的 assistant/user 事件行同样顶层带
+ * session_id，若一并映射成 session-ref 会吞掉正文（正文不能丢，丢了接力就没结论）。
+ */
+export function pickNativeSessionId(record: Record<string, unknown>): string | null {
+  const id =
+    (typeof record.session_id === "string" && record.session_id.trim()) ||
+    (typeof record.thread_id === "string" && record.thread_id.trim()) ||
+    "";
+  if (!id) return null;
+  const type = typeof record.type === "string" ? record.type : "";
+  if (type === "thread.started" || type === "session.resume_hint") return id;
+  if (type === "system" && record.subtype === "init") return id;
+  return null;
 }
 
 // ============================================================

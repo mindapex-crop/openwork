@@ -31,6 +31,7 @@ import type {
   TeamEvent,
 } from "./types.js";
 import { runAgentPrompt } from "./agent-runner.js";
+import { diffWorkspaceSnapshots, snapshotWorkspace } from "./relay-execution.js";
 import { topoSortAssignments } from "./scheduler.js";
 import { synthesizeResults, type SynthesisLlmExecutor } from "./synthesizer.js";
 
@@ -106,6 +107,7 @@ export async function* relayChain(
     let stageFailed = false;
     const stageEvents: AgentEvent[] = [];
     const agentCwd = getAgentCwd(team, agentId, input.cwd);
+    const workspaceBefore = snapshotWorkspace(agentCwd);
     for await (const event of runAgentPrompt({
       adapter: member.adapter,
       cwd: agentCwd,
@@ -131,15 +133,30 @@ export async function* relayChain(
     if (stageFailed) return;
 
     stageOutput = extractFinalText(stageEvents);
+    const changes = diffWorkspaceSnapshots(workspaceBefore, snapshotWorkspace(agentCwd));
     yield {
       kind: "stage-completed",
       pipelineId: input.pipelineId,
       stageIndex: i,
       agentId,
       output: stageOutput,
+      changes,
     };
 
-    currentPrompt = stageOutput;
+    const nextAgentId = input.stages[i + 1];
+    currentPrompt =
+      nextAgentId && input.buildHandoff
+        ? input.buildHandoff({
+            taskPrompt: input.prompt,
+            stageIndex: i + 1,
+            totalStages: input.stages.length,
+            agentId: nextAgentId,
+            role: team.getMember(nextAgentId)?.role,
+            previousAgentId: agentId,
+            previousOutput: stageOutput,
+            changes,
+          })
+        : stageOutput;
   }
 
   yield {

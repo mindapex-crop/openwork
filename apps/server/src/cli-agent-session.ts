@@ -28,6 +28,7 @@ import { GenericCliSidecarAdapter } from "./agent-sidecar/cli-adapter/generic-cl
 import { restoreRealHomeEnv } from "./agent-sidecar/home-env.js";
 import { getGlobalSidecarPool } from "./agent-sidecar/sidecar-pool.js";
 import type { AgentSidecarAdapter } from "./agent-sidecar/types.js";
+import { getCliSessionPersistence } from "./cli-session-persistence.js";
 import type { SessionSnapshotReadModel } from "./session-read-model.js";
 
 // ============================================================
@@ -52,6 +53,10 @@ export interface CliStoredMessage {
     /** 产生该消息的 CLI agent（多 agent 同窗口会话中用于归属与线程串联） */
     agent: string;
     time: { created: number; completed?: number };
+    /** 本回合该 agent 的原生会话 ID（执行流 session-ref 捕获所得） */
+    nativeSessionId?: string;
+    /** 本回合是否续用了该 agent 的上一次原生会话（false/缺省 = 冷启动） */
+    resumed?: boolean;
   };
   parts: CliStoredPart[];
 }
@@ -80,6 +85,11 @@ export interface RunCliPromptInput {
   title?: string;
   prompt: string;
   cwd: string;
+  /**
+   * 本次执行的超时（毫秒）。不传则沿用各协议自己的默认值（headless adapter 是 60s）。
+   * 接力的一棒必须传，否则 UI 上选的 5m/15m 会被执行层的 60s 默认值提前切断。
+   */
+  timeoutMs?: number;
 }
 
 export type RunCliPromptResult = { ok: true } | { ok: false; error: string };
@@ -163,6 +173,8 @@ interface AttemptResult {
   thinking: string;
   error: string;
   protocol: string;
+  /** 本尝试执行流里捕获到的 agent 原生会话 ID（未捕获为 ""） */
+  nativeSessionId: string;
 }
 
 /** 流式输出块：thinking = agent-thought-chunk（ACP 思考流），text = agent-message-chunk */
@@ -178,12 +190,15 @@ interface AttemptChunk {
  * onChunk 在每次文本块到达时同步回调，供调用方边执行边把增量写入
  * store —— 这样 UI 通过 snapshot 轮询就能实时看到 thinking/回答，
  * 而不是等完整执行结束才一次性出现。
+ *
+ * resumeNativeId：headless CLI 续用该 agent 上一次的原生会话（DSH resumable sessions）。
  */
 async function attemptRun(
   input: RunCliPromptInput,
   choice: (typeof DEFAULT_PROTOCOL_PREFERENCE)[number] | undefined,
   onChunk?: (chunk: AttemptChunk) => void,
   signal?: AbortSignal,
+  resumeNativeId?: string,
 ): Promise<AttemptResult> {
   let adapter: AgentSidecarAdapter;
   let protocolLabel = "none";
@@ -195,7 +210,7 @@ async function attemptRun(
       // 必须直接用 GenericCliSidecarAdapter（kimi -p / claude -p ...）
       const preset = AGENT_PRESETS[input.agentId];
       if (!preset) {
-        return { ok: false, text: "", thinking: "", error: `agent '${input.agentId}' 无 preset`, protocol: "headless-oneshot" };
+        return { ok: false, text: "", thinking: "", error: `agent '${input.agentId}' 无 preset`, protocol: "headless-oneshot", nativeSessionId: "" };
       }
       adapter = new GenericCliSidecarAdapter({
         agentId: input.agentId,
@@ -225,21 +240,24 @@ async function attemptRun(
       protocolLabel = adapter.protocol;
     }
   } catch (err) {
-    return { ok: false, text: "", thinking: "", error: `创建 adapter 失败: ${err instanceof Error ? err.message : String(err)}`, protocol: protocolLabel };
+    return { ok: false, text: "", thinking: "", error: `创建 adapter 失败: ${err instanceof Error ? err.message : String(err)}`, protocol: protocolLabel, nativeSessionId: "" };
   }
 
   const protocol = protocolLabel;
   const isStructured = protocol === "acp" || protocol === "http";
-  const run = async (execAdapter: AgentSidecarAdapter): Promise<{ text: string; thinking: string; error: string }> => {
+  const run = async (execAdapter: AgentSidecarAdapter): Promise<{ text: string; thinking: string; error: string; nativeSessionId: string }> => {
     const chunks: string[] = [];
     const thinkingChunks: string[] = [];
     let errorText = "";
+    let lastNotice = "";
+    let nativeSessionId = "";
     try {
       for await (const event of runAgentPrompt({
         adapter: execAdapter,
         cwd: input.cwd,
         prompt: input.prompt,
-        timeoutMs: 0,
+        timeoutMs: input.timeoutMs ?? 0,
+        ...(resumeNativeId ? { resumeNativeId } : {}),
       })) {
         if (signal?.aborted) {
           // 用户 abort：停掉底层 CLI 进程/连接，丢弃后续事件
@@ -257,6 +275,10 @@ async function attemptRun(
         } else if (event.kind === "agent-thought-chunk") {
           thinkingChunks.push(event.text);
           onChunk?.({ kind: "thinking", text: event.text });
+        } else if (event.kind === "session-ref") {
+          nativeSessionId = event.nativeSessionId;
+        } else if (event.kind === "notice") {
+          lastNotice = event.text;
         } else if (event.kind === "error") {
           errorText = event.error;
         }
@@ -265,9 +287,12 @@ async function attemptRun(
       errorText = err instanceof Error ? err.message : String(err);
     }
     if (signal?.aborted) {
-      return { text: chunks.join(""), thinking: thinkingChunks.join(""), error: "aborted by user" };
+      return { text: chunks.join(""), thinking: thinkingChunks.join(""), error: "aborted by user", nativeSessionId };
     }
-    return { text: chunks.join(""), thinking: thinkingChunks.join(""), error: errorText };
+    const text = chunks.join("");
+    // 没有致命错误、也没有任何正文时，把最后一条传输通知留作失败原因（codex 重连→失败的因果可见）
+    const error = errorText || (text.trim() === "" ? lastNotice : "");
+    return { text, thinking: thinkingChunks.join(""), error, nativeSessionId };
   };
 
   const isSuccess = (result: { text: string; thinking: string; error: string }): boolean =>
@@ -281,18 +306,18 @@ async function attemptRun(
         keyFn: () => `cli:${input.agentId}:${input.cwd}`,
       });
     } catch (err) {
-      return { ok: false, text: "", thinking: "", error: `启动 CLI agent '${input.agentId}' 失败: ${err instanceof Error ? err.message : String(err)}`, protocol };
+      return { ok: false, text: "", thinking: "", error: `启动 CLI agent '${input.agentId}' 失败: ${err instanceof Error ? err.message : String(err)}`, protocol, nativeSessionId: "" };
     }
     try {
-      const { text, thinking, error } = await run(handle.adapter);
-      return { ok: isSuccess({ text, thinking, error }), text, thinking, error, protocol };
+      const { text, thinking, error, nativeSessionId } = await run(handle.adapter);
+      return { ok: isSuccess({ text, thinking, error }), text, thinking, error, protocol, nativeSessionId };
     } finally {
       await pool.release(handle).catch(() => {});
     }
   }
 
-  const { text, thinking, error } = await run(adapter);
-  return { ok: isSuccess({ text, thinking, error }), text, thinking, error, protocol };
+  const { text, thinking, error, nativeSessionId } = await run(adapter);
+  return { ok: isSuccess({ text, thinking, error }), text, thinking, error, protocol, nativeSessionId };
 }
 
 /**
@@ -336,6 +361,41 @@ function finalizeAssistant(message: CliStoredMessage) {
  */
 export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCliPromptResult> {
   const record = getOrCreate(input);
+  const persistence = getCliSessionPersistence();
+  // write-through：消息对象会被流式变异，落库前先浅拷贝冻结当前快照
+  const persistMessage = (message: CliStoredMessage) => {
+    if (!persistence) return;
+    const snapshot: CliStoredMessage = {
+      info: { ...message.info },
+      parts: message.parts.map((part) => ({ ...part })),
+    };
+    void persistence
+      .upsertMessage(record.workspaceId, record.sessionId, snapshot)
+      .catch((err: unknown) => console.warn(`[cli-agent] persist message failed: ${String(err)}`));
+  };
+  const persistMeta = () => {
+    if (!persistence) return;
+    void persistence
+      .upsertSessionMeta({
+        workspaceId: record.workspaceId,
+        sessionId: record.sessionId,
+        agentId: record.agentId,
+        title: record.title,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+      })
+      .catch((err: unknown) => console.warn(`[cli-agent] persist session meta failed: ${String(err)}`));
+  };
+  // 流式期间的 parts 以 2s 节流落库：崩溃最多丢最后 ≤2s 的增量（终态消息另行必写）
+  const STREAM_PERSIST_THROTTLE_MS = 2_000;
+  const lastStreamPersist = new Map<string, number>();
+  const persistStreaming = (message: CliStoredMessage) => {
+    const at = Date.now();
+    if (at - (lastStreamPersist.get(message.info.id) ?? 0) < STREAM_PERSIST_THROTTLE_MS) return;
+    lastStreamPersist.set(message.info.id, at);
+    persistMessage(message);
+  };
+
   const ref = (agentId: string, delta: number) => {
     const current = record.runningAgents.get(agentId) ?? 0;
     const next = Math.max(0, current + delta);
@@ -351,6 +411,7 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
   // 使各 agent 的线程互不干扰（并行运行时仍各自独立成链）。
   const parentId = resolveParentId(record, input.agentId);
   record.messages.push(buildMessage("user", input.prompt, record.sessionId, parentId, input.agentId));
+  persistMessage(record.messages[record.messages.length - 1]!);
   // 本回合 user 消息 id：失败时错误 assistant 的 parent 必须指向它（而非上一回合末尾）
   const userMessageId = record.messages[record.messages.length - 1]?.info.id ?? null;
   // assistant 消息占位：执行中增量累积 reasoning/text，完成后定型。
@@ -368,9 +429,21 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
   };
   record.messages.push(assistant);
   record.updatedAt = Date.now();
+  persistMessage(assistant);
+  persistMeta();
 
   const preset = selectPresetForAgent(input.agentId);
   const order = preset.preferProtocolOrder?.length ? preset.preferProtocolOrder : DEFAULT_PROTOCOL_PREFERENCE;
+
+  // 会话续用（DSH resumable sessions）：注册表里有该 agent 在本会话的原生 ID，
+  // 且 preset 声明了 resume 模板，才可能续用；否则保持冷启动现状。
+  let resumeNativeId: string | undefined;
+  if (persistence && preset.cliProfile?.resume?.args) {
+    resumeNativeId =
+      (await persistence
+        .getNativeSessionId(input.workspaceId, input.sessionId, input.agentId)
+        .catch(() => null)) ?? undefined;
+  }
 
   /** 预判 choice 对应的最终协议标签（与 attemptRun 内 protocolLabel 逻辑对齐），
    *  用于在执行前判重，避免重复协议白跑一整轮 CLI 启动。 */
@@ -386,6 +459,13 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
     ref(input.agentId, -1);
     record.abortControllers.delete(abortController);
     record.updatedAt = Date.now();
+    persistMeta();
+  };
+
+  const onChunk = (chunk: AttemptChunk) => {
+    upsertAssistantChunk(assistant, chunk.kind, chunk.text);
+    record.updatedAt = Date.now();
+    persistStreaming(assistant);
   };
 
   let lastError = "";
@@ -397,16 +477,33 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
     attempted.add(predicted);
     // 新尝试：重置 assistant parts（降级时不留上一尝试的部分输出）
     assistant.parts = [];
+    // resume 只对 headless-oneshot 有意义（ACP 恢复走 session/load，本期不做）
+    const resumeForChoice = choice === "headless-oneshot" ? resumeNativeId : undefined;
     const t0 = Date.now();
-    const attempt = await attemptRun(input, choice, (chunk) => {
-      upsertAssistantChunk(assistant, chunk.kind, chunk.text);
-      record.updatedAt = Date.now();
-    }, abortController.signal);
+    let attempt = await attemptRun(input, choice, onChunk, abortController.signal, resumeForChoice);
+    let resumed: string | undefined = resumeForChoice;
+    if (!attempt.ok && resumeForChoice && !abortController.signal.aborted) {
+      // 原生会话续用失败（ID 过期 / CLI 版本改口）：退回冷启动再试一次。
+      // 静默按冷启动跑但不标 resumed——时间线不撒谎。
+      assistant.parts = [];
+      resumed = undefined;
+      attempt = await attemptRun(input, choice, onChunk, abortController.signal, undefined);
+    }
     // eslint-disable-next-line no-console
-    console.log(`[cli-agent] attempt: agent=${input.agentId} choice=${choice} -> protocol=${attempt.protocol} ok=${attempt.ok} textLen=${attempt.text.length} thinkingLen=${attempt.thinking.length} err=${attempt.error.slice(0, 200)} elapsed=${Date.now() - t0}ms`);
+    console.log(`[cli-agent] attempt: agent=${input.agentId} choice=${choice} -> protocol=${attempt.protocol} ok=${attempt.ok} resume=${resumed ? "yes" : resumeForChoice ? "failed→fresh" : "no"} nativeId=${attempt.nativeSessionId.slice(0, 24)} textLen=${attempt.text.length} thinkingLen=${attempt.thinking.length} err=${attempt.error.slice(0, 200)} elapsed=${Date.now() - t0}ms`);
 
     if (attempt.ok) {
+      assistant.info.resumed = Boolean(resumed);
+      if (attempt.nativeSessionId) assistant.info.nativeSessionId = attempt.nativeSessionId;
+      // 注册表只存 headless 捕获的 ID（唯一能 resume 的来源）；ACP sessionId
+      // 只进消息信息做展示，避免存一个永远续用不上的 ID。
+      if (attempt.nativeSessionId && attempt.protocol === "headless-oneshot" && persistence) {
+        void persistence
+          .setNativeSessionId(input.workspaceId, input.sessionId, input.agentId, attempt.nativeSessionId)
+          .catch((err: unknown) => console.warn(`[cli-agent] persist native id failed: ${String(err)}`));
+      }
       finalizeAssistant(assistant);
+      persistMessage(assistant);
       finalizeRun();
       return { ok: true };
     }
@@ -414,6 +511,7 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
     // 用户 abort：不再降级尝试其它协议，保留已生成的部分输出后直接结束
     if (abortController.signal.aborted) {
       finalizeAssistant(assistant);
+      persistMessage(assistant);
       finalizeRun();
       return { ok: false, error: "aborted by user" };
     }
@@ -431,6 +529,7 @@ export async function runCliAgentPrompt(input: RunCliPromptInput): Promise<RunCl
       userMessageId,
       input.agentId,
     );
+    persistMessage(record.messages[assistantIndex]!);
   }
   finalizeRun();
   record.agentErrors[input.agentId] = lastError;
@@ -473,6 +572,47 @@ export function getCliSessionRecord(workspaceId: string, sessionId: string): Cli
 
 export function deleteCliSession(workspaceId: string, sessionId: string): void {
   sessions.delete(keyOf(workspaceId, sessionId));
+  const persistence = getCliSessionPersistence();
+  if (persistence) {
+    void persistence
+      .deleteSession(workspaceId, sessionId)
+      .catch((err: unknown) => console.warn(`[cli-agent] delete persisted session failed: ${String(err)}`));
+  }
+}
+
+/** 单次水合上限：只恢复最近更新的会话，防止无界内存增长；更早的行仍完整留在 sqlite */
+const HYDRATE_MAX_SESSIONS = 500;
+
+/**
+ * 从持久层回填内存（重启存活）：把 DB 里有、内存里没有的会话记录重建进 map。
+ * 内存 map 始终是运行中的实时真源，DB 是恢复源——两边消息按 message id 幂等合并，
+ * 不会把正在跑的回合搅乱。返回水合的会话数。
+ */
+export async function hydrateCliSessionsFromPersistence(workspaceId?: string): Promise<number> {
+  const persistence = getCliSessionPersistence();
+  if (!persistence) return 0;
+  const metas = (await persistence.listSessionMetas(workspaceId)).slice(-HYDRATE_MAX_SESSIONS);
+  let hydrated = 0;
+  for (const meta of metas) {
+    const key = keyOf(meta.workspaceId, meta.sessionId);
+    if (sessions.has(key)) continue;
+    const messages = await persistence.loadMessages(meta.workspaceId, meta.sessionId);
+    const record: CliSessionRecord = {
+      workspaceId: meta.workspaceId,
+      sessionId: meta.sessionId,
+      agentId: meta.agentId,
+      title: meta.title,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      runningAgents: new Map(),
+      agentErrors: {},
+      messages,
+      abortControllers: new Set(),
+    };
+    sessions.set(key, record);
+    hydrated += 1;
+  }
+  return hydrated;
 }
 
 /** opencode SessionInfoReadModel 形状（附多 agent 元数据供前端展示/并行发送判断） */

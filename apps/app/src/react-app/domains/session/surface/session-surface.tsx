@@ -41,6 +41,8 @@ import type {
   CloudMcpSubmissionResult,
 } from "@/react-app/domains/connections/cloud-mcp-submit-readiness";
 import { ReactSessionComposer, type CapabilityManagerKind } from "./composer/composer";
+import { RelayRunTimeline } from "../relay-run/relay-run-timeline";
+import { relayModeFor, useRelayRunStore } from "../relay-run/relay-run-store";
 import { useScreenRecording } from "@/react-app/domains/capture";
 import type { TaskMode } from "../chat/task-mode";
 import { useSessionModelSelection } from "./session-model-store";
@@ -52,6 +54,8 @@ import type { GitChange as MentionGitChange, GitCommit as MentionGitCommit } fro
 import type { TerminalHistoryEntry as MentionTerminalHistoryEntry } from "./composer/terminal-mentions";
 import type { RuleDefinition as MentionRuleDefinition } from "./composer/rules-mentions";
 import { parseSlashCommandInvocation } from "./composer/slash-command";
+import { frameCapabilityPrompt } from "./composer/composer-capabilities";
+import { resolveSessionCapabilityContext } from "./composer/composer-capability-store";
 import { connectSkillPrompt, parseConnectSkillToken } from "./composer/connect-skill-token";
 import { createPastedTextChip, resolvePastedTextPlaceholders } from "./composer/pasted-text";
 import { DevProfiler } from "@/react-app/shell/dev-profiler";
@@ -1367,7 +1371,22 @@ export function SessionSurface(props: SessionSurfaceProps) {
     const originalDraft = draft;
     const text = originalDraft.trim();
     if (!text && attachments.length === 0) return;
-    const nextDraft = buildDraft(text, attachments);
+
+    // 接力执行：任务文本交给 /api/relay-runs，由多棒依次接手；不走单 agent 提交。
+    if (props.sessionId && relayModeFor(props.sessionId) === "relay") {
+      const store = useRelayRunStore.getState();
+      const started = await store.start(props.sessionId, props.workspaceId, text);
+      if (!started) {
+        toast.error(t(store.startErrors[props.sessionId] ?? "relay_run.start_failed"));
+        return;
+      }
+      clearComposer();
+      return;
+    }
+
+    // 被召唤专家 / 「+」菜单选择的能力对每条消息持续框定（幂等，见 FRAME_MARKER）。
+    const framedText = frameCapabilityPrompt(resolveSessionCapabilityContext(props.sessionId), text);
+    const nextDraft = buildDraft(framedText, attachments);
     const sentAttachments = attachments;
     if (sentAttachments.length) setAttachmentsUploading(true);
     try {
@@ -1389,7 +1408,7 @@ export function SessionSurface(props: SessionSurfaceProps) {
     } finally {
       setAttachmentsUploading(false);
     }
-  }, [attachments, buildDraft, clearComposer, draft, props.sessionId, sendDraft]);
+  }, [attachments, buildDraft, clearComposer, draft, props.sessionId, props.workspaceId, sendDraft]);
 
   // One-step run from the empty-state hero: the route seeds this session's
   // draft and marks it for auto-send. Fire the same send path as the send
@@ -2295,6 +2314,9 @@ export function SessionSurface(props: SessionSurfaceProps) {
               Open Connect
             </button>
           </div>
+        ) : null}
+        {props.sessionId ? (
+          <RelayRunTimeline sessionId={props.sessionId} workspaceId={props.workspaceId} className="mx-3 mb-2" />
         ) : null}
         <ReactSessionComposer
           draft={draft}

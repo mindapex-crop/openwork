@@ -20,6 +20,8 @@ import { TASK_MODE_OPTIONS, type TaskMode } from "../../chat/task-mode";
 import { isOpenWorkExtensionEnabled, isOpenWorkExtensionHidden, OPENWORK_EXTENSION_STATE_CHANGED } from "@/react-app/domains/settings/extension-state";
 import { IM_CONNECTOR_DEFINITIONS, useImConnectorStore } from "@/react-app/domains/settings/im-connector-store";
 import { useExpertsStore } from "@/react-app/domains/experts/experts-store";
+import { withBuiltinExperts } from "@/react-app/domains/experts/expert-builtin";
+import { useSessionExpertStore } from "@/react-app/domains/experts/session-expert-store";
 import { useDesktopRestriction } from "@/react-app/domains/cloud/desktop-config-provider";
 import { usePlatform } from "@/react-app/kernel/platform";
 import { resolveExtensionIconUrl } from "@/react-app/design-system/extension-icon-src";
@@ -37,6 +39,7 @@ import {
 } from "./slash-command";
 import { encodeConnectSkillToken } from "./connect-skill-token";
 import { useComposerCapabilityStore } from "./composer-capability-store";
+import { ComposerRelayMode } from "@/react-app/domains/session/relay-run/relay-run-controls";
 import { clearSessionGoal, useSessionGoalStore } from "./composer-goal-store";
 import { formatGoalProgress, type GoalStatus } from "./composer-goal";
 import { isScreenRecordingSupported } from "@/react-app/domains/capture";
@@ -496,8 +499,12 @@ export function ReactSessionComposer(props: ComposerProps) {
     props.sessionId ? state.goals[props.sessionId] ?? null : null,
   );
   const activeQuickCommands = useQuickCommandsStore((state) => state.active);
-  const experts = useExpertsStore((state) => state.experts);
+  const serverExperts = useExpertsStore((state) => state.experts);
+  const experts = useMemo(() => withBuiltinExperts(serverExperts), [serverExperts]);
   const fetchExperts = useExpertsStore((state) => state.fetchExperts);
+  const boundExpertId = useSessionExpertStore((state) =>
+    props.sessionId ? state.bindings[props.sessionId] ?? null : null,
+  );
   const connectorStates = useImConnectorStore((state) => state.states);
   const refreshConnectors = useImConnectorStore((state) => state.refresh);
   const editorRef = useRef<LexicalPromptEditorHandle | null>(null);
@@ -935,6 +942,9 @@ export function ReactSessionComposer(props: ComposerProps) {
   const selectedExpert = selectedExpertId
     ? experts.find((expert) => expert.id === selectedExpertId) ?? null
     : null;
+  const boundExpert = selectedExpertId || !boundExpertId
+    ? null
+    : experts.find((expert) => expert.id === boundExpertId) ?? null;
   const selectedConnectors = IM_CONNECTOR_DEFINITIONS.filter((definition) =>
     selectedConnectorIds.includes(definition.id),
   );
@@ -2103,6 +2113,14 @@ export function ReactSessionComposer(props: ComposerProps) {
                   disabled={props.steering}
                 />
 
+                {props.sessionId ? (
+                  <ComposerRelayMode
+                    sessionId={props.sessionId}
+                    draftText={props.draft}
+                    disabled={props.steering}
+                  />
+                ) : null}
+
                 <ModelSelect
                   open={props.modelPickerOpen}
                   value={props.selectedModel}
@@ -2284,7 +2302,7 @@ export function ReactSessionComposer(props: ComposerProps) {
 
         {/* WorkBuddy 对标：已引用的智能体 / 连接器以芯片展示——hero 与会话内都要显示，
             因为它描述的是「这条提示词会带上什么」，而非页面提示。 */}
-        {selectedExpertId || selectedConnectorIds.length > 0 || sessionGoal || Object.values(activeQuickCommands).some(Boolean) ? (
+        {selectedExpertId || boundExpertId || selectedConnectorIds.length > 0 || sessionGoal || Object.values(activeQuickCommands).some(Boolean) ? (
           <div
             className="mt-2 flex flex-wrap items-center gap-1.5"
             data-composer-capability-chips
@@ -2339,6 +2357,19 @@ export function ReactSessionComposer(props: ComposerProps) {
               >
                 <Bot size={11} className="shrink-0" />
                 <span className="truncate">{selectedExpert.name}</span>
+                <X size={11} className="shrink-0 text-gray-9" />
+              </button>
+            ) : null}
+            {boundExpert ? (
+              <button
+                type="button"
+                data-capability-chip="bound-expert"
+                className="inline-flex items-center gap-1.5 rounded-full border border-dls-border bg-gray-2 px-2.5 py-1 text-[11px] font-medium text-gray-12 transition-colors hover:bg-gray-3"
+                onClick={() => props.sessionId && useSessionExpertStore.getState().unbind(props.sessionId)}
+                title={t("composer.remove_capability")}
+              >
+                <Bot size={11} className="shrink-0" />
+                <span className="truncate">{boundExpert.name}</span>
                 <X size={11} className="shrink-0 text-gray-9" />
               </button>
             ) : null}

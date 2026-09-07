@@ -2,7 +2,7 @@
  * HttpChatChannel — 通用 HTTP 聊天通道基座（openspec-chat-bridge.md 阶段四）
  *
  * 通过 outbound webhook 发送消息（标准 Node fetch，不引新依赖）；
- * 入站回调由平台 webhook 路由调用 pushInbound(rawBody) 解析并入队。
+ * 入站回调由平台 webhook 路由先 parseInboundOnly() 解析、校验来源后再 enqueueInbound() 入队。
  * 平台差异（JSON 解析 / 出站格式 / @mention）由调用方注入 hooks：
  * - wecom / feishu / dingtalk / slack 各自在适配器中提供 parse/serialize
  *
@@ -10,6 +10,7 @@
  * I1: send 无 webhookUrl 时 fail-fast（抛错，绝不静默）
  * I2: receive() 每条消息只消费一次（游标去重，同 InMemoryChatChannel）
  * I3: pushInbound 返回 null 表示事件被忽略（不入队、不驱动 relay）
+ * I4: parseInboundOnly 纯解析，绝不改变队列状态（供路由层先校验再入队）
  */
 
 import type { ChatChannelAdapter, ChatMessage, ChatSendOptions } from "../types.js";
@@ -111,11 +112,21 @@ export class HttpChatChannel implements ChatChannelAdapter {
    * 返回解析后的消息；事件被忽略时返回 null。
    */
   pushInbound(rawBody: unknown): ChatMessage | null {
-    const message = this.parseInbound(rawBody);
+    const message = this.parseInboundOnly(rawBody);
     if (!message) return null;
+    this.enqueueInbound(message);
+    return message;
+  }
+
+  /** 只解析、不入队：路由层要先做来源校验，通过后才允许消息进入消费队列 */
+  parseInboundOnly(rawBody: unknown): ChatMessage | null {
+    return this.parseInbound(rawBody);
+  }
+
+  /** 入队并唤醒 receive() 消费者（校验通过后由调用方触发） */
+  enqueueInbound(message: ChatMessage): void {
     this.queue.push(message);
     for (const listener of this.listeners) listener(message);
-    return message;
   }
 
   /** I2: 拉取模式消费入站消息（游标去重） */
