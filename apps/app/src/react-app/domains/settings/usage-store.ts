@@ -1,7 +1,7 @@
 /**
  * Usage store for the BYO (bring-your-own key) usage view. Framework-agnostic
  * (no React import) so it can be consumed from the React view or tested
- * directly; mirrors the DeliverySummaryStore subscription pattern.
+ * directly.
  */
 
 export interface UsageSummaryItem {

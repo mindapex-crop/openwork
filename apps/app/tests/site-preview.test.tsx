@@ -13,13 +13,14 @@ function markupText(markup: string) {
 }
 
 describe("SitePreview", () => {
-  test("embeds the previewed url in a sandboxed iframe", () => {
+  test("embeds the previewed url without granting it the app origin", () => {
     const markup = render({ url: "https://example.com" });
     const iframe = markup.match(/<iframe[^>]*>/)?.[0] ?? "";
 
     expect(iframe).toContain('src="https://example.com"');
     expect(iframe).toContain('title="Site Preview"');
-    expect(iframe).toContain('sandbox="allow-same-origin allow-scripts allow-forms allow-popups"');
+    expect(iframe).toContain('sandbox="allow-scripts allow-forms allow-popups"');
+    expect(iframe).not.toContain("allow-same-origin");
     expect(iframe).toContain('allow="fullscreen; autoplay"');
   });
 

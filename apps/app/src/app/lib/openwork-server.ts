@@ -2352,6 +2352,30 @@ export function createOpenworkServerClient(options: { baseUrl: string; token?: s
         { token, hostToken, timeoutMs: timeouts.binary },
       ),
 
+    // An <iframe> cannot carry the bearer token, so HTML previews load through a
+    // short-lived, directory-scoped capability URL handed back here as an
+    // absolute href.
+    issueSitePreview: async (workspaceId: string, path: string) => {
+      const preview = await requestJson<{ url: string; entry: string; expiresAt: number }>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/site-preview`,
+        { token, hostToken, method: "POST", body: { path } },
+      );
+      return {
+        href: new URL(preview.url, `${baseUrl.replace(/\/+$/, "")}/`).toString(),
+        token: preview.url.split("/")[2] ?? "",
+        entry: preview.entry,
+        expiresAt: preview.expiresAt,
+      };
+    },
+
+    revokeSitePreview: (workspaceId: string, previewToken: string) =>
+      requestJson<{ ok: boolean; revoked: boolean }>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/site-preview/${encodeURIComponent(previewToken)}`,
+        { token, hostToken, method: "DELETE" },
+      ),
+
     // User-level env vars (host-auth only — desktop shell is the sole caller).
     // See apps/server/src/env-file.ts and apps/app/pr/environment-variables.md.
     listUserEnvKeys: () =>

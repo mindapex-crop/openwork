@@ -58,11 +58,15 @@ interface BinaryHTMLPreviewProps {
 type HTMLPreviewProps = { className?: string } & (TextHTMLPreviewProps | BinaryHTMLPreviewProps);
 
 export function HTMLPreview({ className, ...props }: HTMLPreviewProps) {
+  // Agent-authored HTML inherits the app origin through srcDoc and blob: URLs,
+  // so same-origin stays off and the preview runs in an opaque sandbox.
+  const sandbox = "allow-scripts";
+
   if (props.type === "text") {
-    return <iframe srcDoc={props.content} title={props.title} className={cn("h-full w-full border-0", className)} sandbox="allow-scripts allow-same-origin" />;
+    return <iframe srcDoc={props.content} title={props.title} className={cn("h-full w-full border-0", className)} sandbox={sandbox} />;
   }
 
-  return <iframe src={props.url} title={props.title} className={cn("h-full w-full border-0", className)} sandbox="allow-scripts allow-same-origin" />;
+  return <iframe src={props.url} title={props.title} className={cn("h-full w-full border-0", className)} sandbox={sandbox} />;
 }
 
 interface PdfPreviewProps {

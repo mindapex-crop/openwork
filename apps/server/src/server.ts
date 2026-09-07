@@ -83,7 +83,8 @@ import { serve, type ServeResult } from "./serve-node.js";
 import { serveStaticUi } from "./static-ui.js";
 import { externalFetch, loopbackFetch } from "./server-fetch.js";
 import { registerCoreRoutes } from "./routes/core.js";
-import { registerFileRoutes } from "./routes/files.js";
+import { registerFileRoutes, tryHandleSitePreviewRequest } from "./routes/files.js";
+import { createSitePreviewService, SITE_PREVIEW_PATH_PREFIX, type SitePreviewService } from "./workspace-site-preview.js";
 import { registerUsageRoutes } from "./routes/usage.js";
 import { registerOperationRoutes } from "./routes/operations.js";
 import { addRoute, matchRoute, type AuthMode, type RequestContext, type Route } from "./routes/registry.js";
@@ -988,6 +989,7 @@ export async function startServer(config: ServerConfig): Promise<ServeResult> {
   const env = new EnvService();
   const logger = createServerLogger(config);
   const runtimeRegistry = new RuntimeRegistry();
+  const sitePreviews = createSitePreviewService();
   const agentScanner = getGlobalAgentScanner(runtimeRegistry);
   agentScanner.start();
   try {
@@ -1025,6 +1027,7 @@ export async function startServer(config: ServerConfig): Promise<ServeResult> {
     engineMcpServerState,
     logger,
     cloudProviderSync,
+    sitePreviews,
   );
 
   const serverOptions: {
@@ -1113,6 +1116,19 @@ export async function startServer(config: ServerConfig): Promise<ServeResult> {
       const mount = parseWorkspaceMount(url.pathname);
       if (mount && (mount.restPath === "/opencode" || mount.restPath.startsWith("/opencode/"))) {
         return proxyWorkspaceOpencodeMount(mount);
+      }
+
+      if (url.pathname.startsWith(SITE_PREVIEW_PATH_PREFIX) || mount?.restPath.startsWith(SITE_PREVIEW_PATH_PREFIX)) {
+        const siteUrl = new URL(url.toString());
+        siteUrl.pathname = mount?.restPath.startsWith(SITE_PREVIEW_PATH_PREFIX) ? mount.restPath : url.pathname;
+        const siteResponse = await tryHandleSitePreviewRequest({
+          request,
+          url: siteUrl,
+          config,
+          sitePreviews,
+          jsonResponse,
+        });
+        if (siteResponse) return finalize(siteResponse);
       }
 
       // Allow clients to use a mounted base URL (e.g. http://host:8787/w/<id>) while
@@ -2168,6 +2184,7 @@ async function createRoutes(
   engineMcpServerState: EngineMcpServerState,
   logger: ServerLogger,
   cloudProviderSync: CloudProviderSync,
+  sitePreviews: SitePreviewService,
 ): Promise<Route[]> {
   const routes: Route[] = [];
   void runtimeRegistry;
@@ -3110,6 +3127,7 @@ async function createRoutes(
     resolveOutboxEnabled,
     resolveInboxMaxBytes,
     scopeRank,
+    sitePreviews,
   });
 
   registerUsageRoutes({

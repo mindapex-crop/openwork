@@ -152,7 +152,7 @@ export function SitePreview({ url, onReload, viewport: initialViewport = "deskto
             src={url}
             title="Site Preview"
             className="h-full w-full rounded-lg border border-border bg-white shadow-sm"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+            sandbox="allow-scripts allow-forms allow-popups"
             allow="fullscreen; autoplay"
           />
         </div>

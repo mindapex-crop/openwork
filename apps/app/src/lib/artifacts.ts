@@ -225,6 +225,34 @@ function parseApplyPatchPaths(patchText: string) {
 const FILE_PATTERN = /(?:^|[\s"'`([{])((?:\.{1,2}[/\\]|~[/\\]|[/\\])?[\w.\-]+(?:[/\\][\w.\-]+)+\.[a-z][a-z0-9]{0,9}|[\w.\-]+\.[a-z][a-z0-9]{0,9})/gi;
 const ASSISTANT_ARTIFACT_MENTION_PATTERN = /\b(?:artifact|created|deck|deliverable|exported|file|generated|opened|presentation|saved|slides?|updated|wrote)\b/i;
 
+const PRESENT_TOOL_NAME = "openwork_present";
+
+/**
+ * `openwork_present` is the agent declaring which files are this turn's
+ * deliverables; the server already filtered the list to paths that exist in the
+ * workspace, so these are stronger than the prose matches scanned below.
+ */
+function getDeclaredArtifactPaths(output: unknown): string[] {
+  if (typeof output !== "string") return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return [];
+  }
+
+  if (typeof parsed !== "object" || parsed === null) return [];
+  const presented = (parsed as { presented?: unknown }).presented;
+  if (!Array.isArray(presented)) return [];
+
+  return presented.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const value = (item as { value?: unknown }).value;
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  });
+}
+
 function getArtifactPathsFromText(text: string) {
   if (!ASSISTANT_ARTIFACT_MENTION_PATTERN.test(text)) return [];
   const paths: string[] = [];
@@ -266,6 +294,11 @@ function getArtifactPathsFromMessage(message: UIMessage) {
     }
 
     if (part.type !== "dynamic-tool" || part.state !== "output-available") {
+      continue;
+    }
+
+    if (part.toolName === PRESENT_TOOL_NAME) {
+      paths.push(...getDeclaredArtifactPaths(part.output));
       continue;
     }
 

@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { recordAudit } from "../audit.js";
 import { ApiError } from "../errors.js";
 import { FileSessionStore } from "../file-sessions.js";
+import { SITE_PREVIEW_PATH_PREFIX, type SitePreviewService } from "../workspace-site-preview.js";
 import type { ApprovalRequest, ServerConfig, TokenScope, WorkspaceInfo } from "../types.js";
 import { ensureDir, exists, shortId } from "../utils.js";
 import { addRoute, type RequestContext, type Route } from "./registry.js";
@@ -33,6 +34,7 @@ interface RegisterFileRoutesOptions {
   resolveOutboxEnabled: () => boolean;
   resolveInboxMaxBytes: () => number;
   scopeRank: (scope: TokenScope) => number;
+  sitePreviews: SitePreviewService;
 }
 
 function resolveInboxDir(workspaceRoot: string): string {
@@ -138,7 +140,7 @@ function decodeArtifactId(id: string): string {
   }
 }
 
-function contentTypeForPath(path: string): string {
+export function contentTypeForPath(path: string): string {
   const lowered = path.toLowerCase();
   if (lowered.endsWith(".html") || lowered.endsWith(".htm")) return "text/html; charset=utf-8";
   if (lowered.endsWith(".svg")) return "image/svg+xml";
@@ -159,6 +161,9 @@ function contentTypeForPath(path: string): string {
   if (lowered.endsWith(".potx")) return "application/vnd.openxmlformats-officedocument.presentationml.template";
   if (lowered.endsWith(".pot")) return "application/vnd.ms-powerpoint";
   if (lowered.endsWith(".odp")) return "application/vnd.oasis.opendocument.presentation";
+  if (/\.(js|mjs|cjs)$/.test(lowered)) return "text/javascript; charset=utf-8";
+  if (lowered.endsWith(".css")) return "text/css; charset=utf-8";
+  if (lowered.endsWith(".json")) return "application/json; charset=utf-8";
   if (isSupportedWorkspaceTextFilePath(path)) return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
@@ -171,6 +176,28 @@ type ArtifactTargetInput = {
   confidence?: unknown;
   reason?: unknown;
 };
+
+/**
+ * Normalizes a declared artifact path to workspace-relative form. Absolute paths
+ * are only accepted when they land inside the workspace; anything else returns
+ * null so callers skip the target instead of guessing.
+ */
+export function toWorkspaceRelativeArtifactPath(workspaceRoot: string, rawValue: string): string | null {
+  const value = rawValue.trim();
+  if (!value) return null;
+  try {
+    if (isAbsolute(value)) {
+      const pathFromWorkspace = relative(resolve(workspaceRoot), resolve(value));
+      if (!pathFromWorkspace || pathFromWorkspace === ".." || pathFromWorkspace.startsWith(`..${sep}`) || isAbsolute(pathFromWorkspace)) {
+        return null;
+      }
+      return normalizeWorkspaceRelativePath(pathFromWorkspace, { allowSubdirs: true });
+    }
+    return normalizeWorkspaceRelativePath(value, { allowSubdirs: true });
+  } catch {
+    return null;
+  }
+}
 
 function artifactPreviewForPath(path: string): string {
   const lowered = path.toLowerCase();
@@ -198,7 +225,6 @@ function normalizeUrlTarget(value: string): string | null {
 export async function resolveWorkspaceArtifactTargets(workspaceRoot: string, input: unknown): Promise<Array<Record<string, unknown>>> {
   const targets = Array.isArray(input) ? input.slice(0, 80) : [];
   const results = new Map<string, Record<string, unknown>>();
-  const workspaceResolved = resolve(workspaceRoot);
 
   for (const item of targets) {
     if (!item || typeof item !== "object") continue;
@@ -228,21 +254,8 @@ export async function resolveWorkspaceArtifactTargets(workspaceRoot: string, inp
       continue;
     }
 
-    let relativePath: string;
-    try {
-      if (isAbsolute(rawValue)) {
-        const absolutePath = resolve(rawValue);
-        const pathFromWorkspace = relative(workspaceResolved, absolutePath);
-        if (!pathFromWorkspace || pathFromWorkspace === ".." || pathFromWorkspace.startsWith(`..${sep}`) || isAbsolute(pathFromWorkspace)) {
-          continue;
-        }
-        relativePath = normalizeWorkspaceRelativePath(pathFromWorkspace, { allowSubdirs: true });
-      } else {
-        relativePath = normalizeWorkspaceRelativePath(rawValue, { allowSubdirs: true });
-      }
-    } catch {
-      continue;
-    }
+    const relativePath = toWorkspaceRelativeArtifactPath(workspaceRoot, rawValue);
+    if (!relativePath) continue;
     const key = `file:${relativePath.toLowerCase()}`;
     const absPath = resolveSafeChildPath(workspaceRoot, relativePath);
     let existsFile = false;
@@ -486,6 +499,55 @@ function parseBatchWriteList(input: unknown): Array<{ path: string; contentBase6
   });
 }
 
+/**
+ * Serves `/site/<token>/<rel>` before route matching runs, because the route
+ * registry cannot express a wildcard tail. Returns null for anything that is not
+ * a site request so the normal router keeps working.
+ */
+export async function tryHandleSitePreviewRequest(input: {
+  request: Request;
+  url: URL;
+  config: ServerConfig;
+  sitePreviews: SitePreviewService;
+  jsonResponse: JsonResponse;
+}): Promise<Response | null> {
+  const { request, url, config, sitePreviews, jsonResponse } = input;
+  if (!url.pathname.startsWith(SITE_PREVIEW_PATH_PREFIX)) return null;
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return jsonResponse({ code: "method_not_allowed", message: "Site previews are read-only" }, 405);
+  }
+
+  const token = url.pathname.slice(SITE_PREVIEW_PATH_PREFIX.length).split("/")[0] ?? "";
+  const preview = token ? sitePreviews.resolveToken(token) : null;
+  const unavailable = () => jsonResponse({ code: "preview_unavailable", message: "This preview link is no longer available." }, 404);
+  if (!preview) return unavailable();
+
+  // A preview must not outlive the workspace it was issued for.
+  if (!config.workspaces.some((workspace) => workspace.id === preview.workspaceId)) return unavailable();
+
+  const filePath = sitePreviews.fileFor(preview, url.pathname);
+  if (!filePath || !(await exists(filePath))) return unavailable();
+  const info = await stat(filePath);
+  if (!info.isFile()) return unavailable();
+
+  const headers = new Headers();
+  headers.set("Content-Type", contentTypeForPath(filePath));
+  headers.set("Content-Length", String(info.size));
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "sandbox allow-scripts");
+  // A sandboxed preview has no origin of its own, so its page scripts read
+  // sibling files as cross-origin requests from `null`. Real origins stay out.
+  if (request.headers.get("origin") === "null") {
+    headers.set("Access-Control-Allow-Origin", "null");
+    headers.set("Vary", "Origin");
+  }
+  if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+
+  const stream = Readable.toWeb(createReadStream(filePath)) as unknown as ReadableStream;
+  return new Response(stream, { status: 200, headers });
+}
+
 export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
   const {
     routes,
@@ -500,6 +562,7 @@ export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
     resolveOutboxEnabled,
     resolveInboxMaxBytes,
     scopeRank,
+    sitePreviews,
   } = options;
   const fileSessions = new FileSessionStore();
 
@@ -669,6 +732,48 @@ export function registerFileRoutes(options: RegisterFileRoutesOptions): void {
     const body = await readJsonBody(ctx.request);
     const items = await resolveWorkspaceArtifactTargets(workspace.path, body.targets);
     return jsonResponse({ items });
+  });
+
+  // A preview <iframe> cannot attach an Authorization header, so a workspace
+  // site is served through a short-lived capability URL scoped to one directory
+  // rather than through the bearer-authenticated file routes.
+  addRoute(routes, "POST", "/workspace/:id/site-preview", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const relativePath = toWorkspaceRelativeArtifactPath(workspace.path, typeof body.path === "string" ? body.path : "");
+    if (!relativePath) {
+      throw new ApiError(400, "invalid_path", "A workspace-relative HTML path is required");
+    }
+    if (!/\.html?$/i.test(relativePath)) {
+      throw new ApiError(400, "site_preview_needs_html", "Only HTML deliverables can be previewed as a site");
+    }
+
+    const absolutePath = resolveSafeChildPath(workspace.path, relativePath);
+    if (!(await exists(absolutePath))) {
+      throw new ApiError(404, "artifact_not_found", "Artifact not found");
+    }
+    const info = await stat(absolutePath);
+    if (!info.isFile()) {
+      throw new ApiError(404, "artifact_not_found", "Artifact not found");
+    }
+
+    const preview = sitePreviews.issue({
+      workspaceId: workspace.id,
+      root: dirname(absolutePath),
+      entry: relativePath,
+    });
+    return jsonResponse({
+      url: `${SITE_PREVIEW_PATH_PREFIX}${preview.token}/${basename(relativePath)}`,
+      entry: preview.entry,
+      expiresAt: preview.expiresAt,
+    });
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/site-preview/:token", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const preview = sitePreviews.resolveToken(ctx.params.token);
+    const revoked = Boolean(preview && preview.workspaceId === workspace.id && sitePreviews.revoke(ctx.params.token));
+    return jsonResponse({ ok: true, revoked });
   });
 
   addRoute(routes, "POST", "/workspace/:id/files/sessions", "client", async (ctx) => {

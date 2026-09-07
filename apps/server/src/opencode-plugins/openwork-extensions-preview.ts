@@ -9,6 +9,7 @@ import {
   composeAgentInstructions,
   createInstructionSection,
 } from "./agent-instruction-compose.js";
+import { deliveryCarrierInstruction } from "./openwork-delivery-carrier.js";
 import {
   composeSkillAuthoringInstruction,
   resolveOpenWorkAutomationInstruction,
@@ -79,6 +80,26 @@ const sessionCreateArgsSchema = z.object({
   })).min(1).describe("One entry per new session to create and start."),
   workspaceId: z.string().trim().optional().describe("Optional OpenWork workspace id/name. Defaults to the workspace containing the current session."),
 });
+
+const presentArtifactsArgsSchema = z.object({
+  paths: z.array(z.string().trim().min(1).max(1024)).min(1).max(24).describe("Workspace-relative paths of the deliverable files you just wrote, for example reports/q3.html or data/q3.csv."),
+  workspaceId: z.string().trim().optional().describe("Optional OpenWork workspace id/name. Defaults to the workspace containing the current session."),
+});
+
+const resolvedArtifactTargetSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  value: z.string(),
+  name: z.string(),
+  preview: z.string(),
+  exists: z.boolean(),
+  size: z.number().optional(),
+  updatedAt: z.number().optional(),
+}).passthrough();
+
+const resolvedArtifactEnvelopeSchema = z.object({
+  items: z.array(resolvedArtifactTargetSchema),
+}).passthrough();
 
 const workspaceSchema = z.object({
   id: z.string(),
@@ -868,6 +889,54 @@ async function createOpenWorkSessions(rawArgs: unknown, context: OpenCodeContext
   };
 }
 
+function declaredArtifactKeys(items: Array<z.infer<typeof resolvedArtifactTargetSchema>>): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "file" || !item.exists) continue;
+    keys.add(item.value.toLowerCase());
+    keys.add(item.name.toLowerCase());
+  }
+  return keys;
+}
+
+function isDeclaredArtifactPath(path: string, keys: Set<string>): boolean {
+  const normalized = path.replace(/\\/g, "/").replace(/^\.?\/+/, "").toLowerCase();
+  if (!normalized || keys.has(normalized)) return keys.has(normalized);
+  const base = normalized.split("/").pop();
+  return Boolean(base && keys.has(base));
+}
+
+/**
+ * Declares which files from this turn are deliverables, so OpenWork lists them
+ * as products instead of inferring them from prose. Existence is decided by the
+ * server against real workspace bytes: a declaration can point at a file that
+ * is already on disk, never vouch for one that is not.
+ */
+async function presentOpenWorkArtifacts(rawArgs: unknown, context: OpenCodeContext): Promise<object> {
+  const args = presentArtifactsArgsSchema.parse(rawArgs);
+  const workspace = await resolveContextWorkspace(args.workspaceId, context);
+  const paths = [...new Set(args.paths.map((path) => path.trim()))];
+  const payload = resolvedArtifactEnvelopeSchema.parse(await postJson(
+    `/workspace/${encodeURIComponent(workspace.id)}/artifacts/resolve`,
+    { targets: paths.map((value) => ({ kind: "file", value, confidence: 100, reason: "declared" })) },
+  ));
+
+  const presented = payload.items.filter((item) => item.kind === "file" && item.exists);
+  const keys = declaredArtifactKeys(payload.items);
+  const unresolved = paths.filter((path) => !isDeclaredArtifactPath(path, keys));
+
+  return {
+    ok: presented.length > 0 && unresolved.length === 0,
+    workspaceId: workspace.id,
+    workspace: workspaceLabel(workspace),
+    presented,
+    unresolved,
+    ...(unresolved.length
+      ? { hint: "Write these files into the workspace first, then declare only the paths that already exist." }
+      : {}),
+  };
+}
+
 /**
  * Validates a proposed Automation and hands it back for the renderer to show.
  *
@@ -949,6 +1018,7 @@ export const OpenWorkExtensionsPreview = async (factoryInput?: unknown) => {
     const sections = combineInstructionSections(
       createInstructionSection("routing", extensionInstruction),
       createInstructionSection("agent-surface", OPENWORK_AGENT_SURFACE_INSTRUCTION),
+      createInstructionSection("delivery-carrier", deliveryCarrierInstruction()),
       createInstructionSection("skill-authoring", skillAuthoring.prompt),
       createInstructionSection("connect-skills", skillInstruction),
       createInstructionSection("automations", automationInstruction),
@@ -981,6 +1051,14 @@ export const OpenWorkExtensionsPreview = async (factoryInput?: unknown) => {
       async execute(rawArgs: unknown, context: OpenCodeContext) {
         const mergedContext = { ...factoryContext, ...normalizeOpenCodeContext(context) };
         return JSON.stringify(await executeOpenworkAffordance(rawArgs, mergedContext), null, 2);
+      },
+    },
+    openwork_present: {
+      description: "Declare the files from this turn that are deliverables, so the user sees them as products to open, preview, and share instead of paths buried in your reply. Call it once after writing the files. The server checks each path against the workspace and refuses to present anything that is not already on disk.",
+      args: presentArtifactsArgsSchema.shape,
+      async execute(rawArgs: unknown, context: OpenCodeContext) {
+        const mergedContext = { ...factoryContext, ...normalizeOpenCodeContext(context) };
+        return JSON.stringify(await presentOpenWorkArtifacts(rawArgs, mergedContext), null, 2);
       },
     },
   },

@@ -278,15 +278,46 @@ function ArtifactPanelView({ client, workspaceId, workspaceRoot, isRemoteWorkspa
     return false;
   }, [target.kind, target.preview, target.value]);
 
+  const [previewNonce, setPreviewNonce] = useState(0);
+  const [sitePreviewUrl, setSitePreviewUrl] = useState<string | null>(null);
+
+  // Generated pages reference siblings by relative URL, which a blob preview
+  // cannot resolve. The server hands out a short-lived, directory-scoped link
+  // because an <iframe> cannot attach the bearer token; when it is unavailable
+  // (older server, unsupported path) the blob preview below still works.
+  useEffect(() => {
+    if (target.kind !== "file" || target.preview !== "html") {
+      setSitePreviewUrl(null);
+      return;
+    }
+
+    let active = true;
+    let issued: { href: string; token: string } | null = null;
+    client.issueSitePreview(workspaceId, target.value)
+      .then((result) => {
+        issued = result;
+        if (active) setSitePreviewUrl(result.href);
+      })
+      .catch(() => {
+        if (active) setSitePreviewUrl(null);
+      });
+
+    return () => {
+      active = false;
+      if (issued) void client.revokeSitePreview(workspaceId, issued.token).catch(() => undefined);
+    };
+  }, [client, workspaceId, target.kind, target.preview, target.value, previewNonce]);
+
   const previewUrl = useMemo(() => {
     if (target.kind === "url") return target.value;
+    if (sitePreviewUrl) return sitePreviewUrl;
     if (data?.kind === "binary" && binaryObjectUrl) return binaryObjectUrl;
     if (data?.kind === "text") {
       const blob = new Blob([data.data], { type: "text/html" });
       return URL.createObjectURL(blob);
     }
     return null;
-  }, [target.kind, target.value, data, binaryObjectUrl]);
+  }, [target.kind, target.value, data, binaryObjectUrl, sitePreviewUrl]);
 
   useEffect(() => {
     if (
@@ -412,6 +443,7 @@ function ArtifactPanelView({ client, workspaceId, workspaceRoot, isRemoteWorkspa
         ) : isLiveSite && previewUrl ? (
           <SitePreview 
             url={previewUrl}
+            onReload={() => setPreviewNonce((nonce) => nonce + 1)}
             viewport="desktop"
           />
         ) : target.preview === "html" && data?.kind === "text" ? (
