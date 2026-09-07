@@ -26,6 +26,11 @@ export type Expert = {
   author?: string;
   /** WorkBuddy 专家应用分类（企业/日常/学习/效率/自媒体/电商/其他），缺省归入 "其他"。 */
   category?: string;
+  /**
+   * 创建时间（ISO 字符串，服务端 Expert DTO 已有该字段）。
+   * 能力页「最新」排序唯一的数据来源；缺失时排序把它留在最后而不是伪造新旧。
+   */
+  createdAt?: string;
 };
 
 /** 专家创建/更新表单载荷。 */

@@ -98,6 +98,8 @@ import { AutomationsPage } from "@/react-app/domains/automations/automations-pag
 import { PlanPage } from "@/react-app/domains/plan";
 import { ProjectsPage } from "@/react-app/domains/projects";
 import { MarketplacePage } from "@/react-app/domains/marketplace/marketplace-page";
+import { BrowserAutomationPage } from "@/react-app/domains/marketplace/browser-automation-page";
+import type { MarketplaceTab } from "@/react-app/domains/marketplace/marketplace-tabs";
 import { KnowledgePage } from "@/react-app/domains/knowledge/knowledge-page";
 import { LibraryPage } from "@/react-app/domains/knowledge/library-page";
 import { InspirationPage } from "@/react-app/domains/inspiration/inspiration-page";
@@ -522,6 +524,7 @@ export function SessionRoute() {
   const inspirationRouteRequested = /^\/inspiration(?:\/|$)/.test(location.pathname);
   const libraryRouteRequested = /^\/library(?:\/|$)/.test(location.pathname);
   const connectorsRouteRequested = /^\/connectors(?:\/|$)/.test(location.pathname);
+  const browserAutomationRouteRequested = /^\/browser-automation(?:\/|$)/.test(location.pathname);
   const projectsRouteActive = projectsRouteRequested;
   const skillsRouteActive = skillsRouteRequested;
   const marketplaceRouteActive = marketplaceRouteRequested;
@@ -530,12 +533,31 @@ export function SessionRoute() {
   const inspirationRouteActive = inspirationRouteRequested;
   const libraryRouteActive = libraryRouteRequested;
   const connectorsRouteActive = connectorsRouteRequested;
+  const browserAutomationRouteActive = browserAutomationRouteRequested;
   const collabRouteRequested = /^\/collab-hub(?:\/|$)/.test(location.pathname);
   const collabRouteActive = collabRouteRequested;
   // primarySlot must be null when no special route is active — a truthy React
   // element (even one that renders null inside) blocks the SessionEmptyHero
   // and SessionSurface from mounting.
-  const hasPrimarySlotRoute = plansRouteActive || projectsRouteActive || knowledgeRouteActive || marketplaceRouteActive || skillsRouteActive || automationsRouteActive || connectorsRouteActive || libraryRouteActive || expertsRouteActive || inspirationRouteActive || collabRouteActive;
+  const hasPrimarySlotRoute = plansRouteActive || projectsRouteActive || knowledgeRouteActive || marketplaceRouteActive || skillsRouteActive || automationsRouteActive || connectorsRouteActive || libraryRouteActive || expertsRouteActive || inspirationRouteActive || collabRouteActive || browserAutomationRouteActive;
+  // 能力页的五个入口共用同一份 props：/marketplace 是规范路由，/experts、/skills、
+  // /connectors 只是预选 tab 的别名，/browser-automation 从页头 `⋯` 进入。
+  const capabilityPage = (initialTab: MarketplaceTab) => (
+    <MarketplacePage
+      onClose={() => navigate("/session")}
+      initialTab={initialTab}
+      workspaceRoot={selectedWorkspaceRoot}
+      onStartTask={(prompt) => {
+        if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
+        else handleChatFirstTask(prompt);
+      }}
+      onAddSkill={() => handleOpenExtensions()}
+      onOpenCustomConnector={() =>
+        handleOpenSettings("/settings/connectors", selectedWorkspaceId)
+      }
+      onOpenBrowserAutomation={() => navigate("/browser-automation")}
+    />
+  );
   const denSettings = readDenSettings();
   const [automationsNeedAttention, setAutomationsNeedAttention] = useState(false);
 
@@ -3052,28 +3074,15 @@ export function SessionRoute() {
           ) : knowledgeRouteActive ? (
             <KnowledgePage onClose={() => navigate("/session")} />
           ) : marketplaceRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
-              else handleChatFirstTask(prompt);
-            }}
-              onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
-            />
+            capabilityPage("experts")
           ) : skillsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="skills" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
-              else handleChatFirstTask(prompt);
-            }}
-              onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
-            />
+            capabilityPage("skills")
           ) : automationsRouteActive ? (
             <AutomationsPage providerCatalog={providerCatalog} />
           ) : connectorsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="connectors" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
-              else handleChatFirstTask(prompt);
-            }}
-              onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
-            />
+            capabilityPage("connectors")
+          ) : browserAutomationRouteActive ? (
+            <BrowserAutomationPage />
           ) : libraryRouteActive ? (
             <LibraryPage
               onClose={() => navigate("/session")}
@@ -3082,12 +3091,7 @@ export function SessionRoute() {
               onOpenSettings={(route) => handleOpenSettings(route, selectedWorkspaceId)}
             />
           ) : expertsRouteActive ? (
-            <MarketplacePage onClose={() => navigate("/session")} initialTab="agents" workspaceRoot={selectedWorkspaceRoot} client={selectedWorkspaceEndpoint?.client ?? client} onStartTask={(prompt) => {
-              if (selectedWorkspaceId) void handleCreateTaskWithPrompt(selectedWorkspaceId, prompt);
-              else handleChatFirstTask(prompt);
-            }}
-              onManageConnector={(item) => handleOpenSettings(item.kind === "provider" ? "/settings/ai" : "/settings/connectors", selectedWorkspaceId)}
-            />
+            capabilityPage("experts")
           ) : inspirationRouteActive ? (
             <InspirationPage
               onClose={() => navigate("/session")}

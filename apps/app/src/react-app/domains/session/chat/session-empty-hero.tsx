@@ -17,6 +17,7 @@ import {
 } from "@/react-app/domains/cloud/openwork-models-promo";
 import { usePlatform } from "@/react-app/kernel/platform";
 import { t } from "@/i18n";
+import { consumeComposerPrefill } from "@/react-app/domains/session/surface/composer-prefill";
 import { NewTaskComposer, type NewTaskComposerContext, type TaskMode } from "./new-task-composer";
 import { TASK_MODE_OPTIONS } from "./task-mode";
 
@@ -85,6 +86,11 @@ export function SessionEmptyHero(props: SessionEmptyHeroProps) {
     const handlePromoChanged = () => setModelsPromoHidden(isOpenWorkModelsPromoHidden());
     window.addEventListener(openWorkModelsPromoChangedEvent, handlePromoChanged);
     return () => window.removeEventListener(openWorkModelsPromoChangedEvent, handlePromoChanged);
+  }, []);
+
+  useEffect(() => {
+    const prefill = consumeComposerPrefill();
+    if (prefill) setPrompt(prefill);
   }, []);
 
   // Pull task-mode state from the composer wiring if present; otherwise keep

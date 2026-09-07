@@ -1,121 +1,127 @@
 /** @jsxImportSource react */
 import { MessageCircle, X, Zap } from "lucide-react";
-import { useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { MarbleAvatar } from "@/react-app/design-system/marble-avatar";
+
+import { expertByline } from "../marketplace/marketplace-projections";
+import { pickExpertsDict } from "../marketplace/experts-labels";
+import { expertAvatarUrl, expertStartSuggestions } from "./expert-taxonomy";
+import { summonIntent } from "./expert-summon";
 import type { Expert } from "./types";
 
 export type ExpertDetailModalProps = {
   expert: Expert | null;
   open: boolean;
   onClose: () => void;
-  onSummon?: (expert: Expert) => void;
+  /**
+   * 召唤：把专家写入 composer 能力选择并预填 `prompt`（不自动发送）。
+   * prompt 由 `summonIntent` 生成，缺省时取第一条示例建议。
+   */
+  onSummon?: (expert: Expert, prompt?: string) => void;
 };
 
-export function ExpertDetailModal({ expert, open, onClose, onSummon }: ExpertDetailModalProps) {
-  if (!open || !expert) return null;
+export type ExpertDetailContentProps = ExpertDetailModalProps;
 
-  const exampleRequests = expert.skills.length > 0
-    ? [
-        `用「${expert.skills[0]}」帮我处理一个任务`,
-        `请${expert.name}帮我分析一下项目`,
-        `让${expert.name}生成一份专业报告`,
-      ]
-    : [
-        `帮我创建一个关于${expert.name}的任务`,
-        `使用${expert.name}来分析我的项目`,
-        `让${expert.name}帮我生成一份报告`,
-      ];
+/**
+ * 详情正文（不含 Dialog 外壳）。
+ *
+ * 单独导出是为了能在服务端渲染里直接断言可见内容：Base UI 的 Dialog 走
+ * portal，`renderToStaticMarkup` 下正文不落地，只有这层能被测试看到。
+ *
+ * 刻意不渲染的东西：使用量/下载/收藏数（没有数据源）、底部装饰性输入框、
+ * 需要配图的「使用案例」画廊 —— 宁可少一块，也不放假内容。
+ */
+export function ExpertDetailContent(props: ExpertDetailContentProps) {
+  const { expert } = props;
+  const labels = pickExpertsDict();
+  if (!expert) return null;
+
+  const byline = expertByline(expert);
+  const avatarUrl = expertAvatarUrl(expert);
+  const suggestions = expertStartSuggestions(expert);
+  const summon = (suggestion?: string) => props.onSummon?.(expert, summonIntent(expert, suggestion));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <div
-        className="relative mx-4 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-6 pb-4">
-          <div className="flex items-center gap-4">
-            {expert.avatar ? (
-              <img
-                src={expert.avatar}
-                alt=""
-                className="size-16 shrink-0 rounded-2xl object-cover"
-              />
-            ) : (
-              <MarbleAvatar seed={expert.name || expert.id} className="size-16 shrink-0" square />
-            )}
-            <div className="min-w-0">
-              <h2 className="text-xl font-semibold text-gray-900">{expert.name}</h2>
-            </div>
+    <div data-test-id="expert-detail" className="flex flex-col gap-4">
+      <div className="flex items-start gap-3">
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className="size-14 shrink-0 rounded-full object-cover" />
+        ) : (
+          <MarbleAvatar seed={expert.name || expert.id} className="size-14 shrink-0" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <DialogTitle className="truncate text-base font-semibold">{expert.name}</DialogTitle>
+            {byline ? (
+              <span className="min-w-0 truncate text-sm text-muted-foreground">| {byline}</span>
+            ) : null}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
-            aria-label="Close"
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        {/* Description */}
-        <div className="px-6 py-4">
-          <p className="text-sm leading-relaxed text-gray-600">
-            {expert.description || expert.systemPrompt || "暂无描述"}
+          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+            {expert.description || labels["experts.detail.noDescription"]}
           </p>
-          {expert.skills.length > 0 ? (
-            <div className="mt-4 flex flex-wrap gap-2">
-              {expert.skills.slice(0, 6).map((skill) => (
-                <span
-                  key={skill}
-                  className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600"
-                >
-                  {skill}
-                </span>
-              ))}
-            </div>
-          ) : null}
         </div>
+        <DialogClose
+          className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label={labels["experts.detail.close"]}
+        >
+          <X className="size-4" />
+        </DialogClose>
+      </div>
 
-        {/* Summon CTA */}
-        <div className="px-6 py-3">
-          <Button
-            className="w-full bg-gray-900 text-white hover:bg-gray-800"
-            size="lg"
-            onClick={() => onSummon?.(expert)}
-          >
-            <Zap size={16} />
-            召唤专家
-          </Button>
+      <Button size="lg" className="w-full gap-1.5" onClick={() => summon()}>
+        <Zap className="size-4" />
+        {labels["experts.detail.summon"]}
+      </Button>
+
+      {expert.skills.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {expert.skills.map((skill) => (
+            <Badge key={skill} variant="secondary" className="text-[11px]">
+              {skill}
+            </Badge>
+          ))}
         </div>
+      ) : null}
 
-        {/* Example requests */}
-        <div className="border-t border-gray-100 px-6 py-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-medium text-gray-900">
-            <Zap className="size-4" />
-            专家帮你做
-          </h3>
-          <div className="flex flex-col gap-2">
-            {exampleRequests.map((request, i) => (
+      <div>
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium">
+          <Zap className="size-3.5 text-muted-foreground" />
+          {labels["experts.detail.helps"]}
+        </h3>
+        <ul className="flex flex-col gap-1.5">
+          {suggestions.map((suggestion) => (
+            <li key={suggestion}>
               <button
-                key={i}
                 type="button"
-                className="group flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50/50 px-4 py-3 text-left text-sm text-gray-600 transition-colors hover:border-gray-200 hover:bg-gray-50"
-                onClick={() => onSummon?.(expert)}
+                onClick={() => summon(suggestion)}
+                className="flex w-full items-start gap-2.5 rounded-xl border border-border/70 px-3 py-2.5 text-left text-[13px] leading-relaxed text-muted-foreground transition-colors hover:border-border hover:bg-muted/40 hover:text-foreground"
               >
-                <span className="mt-0.5 text-gray-300 group-hover:text-gray-900">"</span>
-                <span className="flex-1 leading-relaxed">{request}</span>
-                <MessageCircle className="mt-0.5 size-4 shrink-0 text-gray-300 group-hover:text-gray-500" />
+                <MessageCircle className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0 flex-1">{suggestion}</span>
               </button>
-            ))}
-          </div>
-        </div>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
+  );
+}
+
+/**
+ * 专家详情弹窗（WorkBuddy 图五）：头像 + 名称 | 作者、黑色召唤 CTA、描述、
+ * 能力标签、`专家帮你做` 可点击示例行。
+ */
+export function ExpertDetailModal(props: ExpertDetailModalProps) {
+  if (!props.open || !props.expert) return null;
+
+  return (
+    <Dialog open onOpenChange={(next) => (next ? undefined : props.onClose())}>
+      <DialogContent className="max-w-lg">
+        <ExpertDetailContent {...props} />
+      </DialogContent>
+    </Dialog>
   );
 }

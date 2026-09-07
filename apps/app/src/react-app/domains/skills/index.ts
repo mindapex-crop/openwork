@@ -1,5 +1,3 @@
-export { SkillMarketplacePage } from "./skill-marketplace-page";
-export type { SkillMarketplacePageProps } from "./skill-marketplace-page";
 export {
   SKILL_CATALOG,
   SKILL_CATEGORIES,

@@ -50,3 +50,16 @@ export function composeExpertPrompt(expert: Expert, userText: string): string {
   const task = userText.trim() || expertStartSuggestions(expert)[0];
   return `${role}${method}\n\n任务：${task}`.trim();
 }
+
+/**
+ * 可作为 `<img src>` 的头像地址。
+ *
+ * 服务端 `Expert.avatar` 允许 emoji（见 apps/server/src/experts/types.ts），
+ * 直接塞进 img 会渲染成破图占位；这里只放行真正的图片地址，其余交给
+ * MarbleAvatar 兜底（不猜、不显示空白块）。
+ */
+export function expertAvatarUrl(expert: Expert): string | undefined {
+  const avatar = expert.avatar?.trim();
+  if (!avatar) return undefined;
+  return /^(https?:\/\/|data:image\/)/i.test(avatar) ? avatar : undefined;
+}

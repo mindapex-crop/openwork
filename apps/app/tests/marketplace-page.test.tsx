@@ -3,7 +3,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { buildConnectorView } from "../src/react-app/domains/marketplace/marketplace-page";
+import { buildConnectorView } from "../src/react-app/domains/marketplace/connector-view";
 
 const orgConnections = [
   { id: "notion", name: "Notion", connected: true, needsReconnect: false },

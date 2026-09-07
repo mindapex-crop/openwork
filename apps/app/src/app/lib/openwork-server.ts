@@ -1898,7 +1898,7 @@ export function createOpenworkServerClient(options: { baseUrl: string; token?: s
       ),
     listSkills: (workspaceId: string, options?: { includeGlobal?: boolean }) => {
       const query = options?.includeGlobal ? "?includeGlobal=true" : "";
-      return requestJson<{ items: OpenworkSkillItem[] }>(
+      return requestJson<{ items: OpenworkSkillItem[]; disabled?: string[] }>(
         baseUrl,
         `/workspace/${workspaceId}/skills${query}`,
         { token, hostToken },
@@ -1927,6 +1927,18 @@ export function createOpenworkServerClient(options: { baseUrl: string; token?: s
           token,
           hostToken,
           method: "DELETE",
+        },
+      ),
+    /** 真开关：server 在启用目录与 `.disabled/` 之间移动技能目录。 */
+    setSkillEnabled: (workspaceId: string, name: string, enabled: boolean) =>
+      requestJson<{ name: string; enabled: boolean; path: string; changed: boolean }>(
+        baseUrl,
+        `/workspace/${encodeURIComponent(workspaceId)}/skills/${encodeURIComponent(name)}/enabled`,
+        {
+          token,
+          hostToken,
+          method: "PATCH",
+          body: { enabled },
         },
       ),
     listMcp: (workspaceId: string) =>

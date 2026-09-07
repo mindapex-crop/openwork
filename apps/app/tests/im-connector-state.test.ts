@@ -7,7 +7,6 @@ import {
   connectedCount,
   formatStatusLabel,
   formatStatusTone,
-  platformWorkspaceLabel,
   requestConnect,
   requestDisconnect,
   statesFromServerConfigs,
@@ -58,20 +57,18 @@ describe("requestConnect", () => {
 });
 
 describe("completeConnect", () => {
-  test("transitions connecting → connected with metadata", () => {
+  test("transitions connecting → connected with a real completion timestamp only", () => {
     const state = { id: "feishu" as Platform, status: "connecting" as const };
     const result = completeConnect(state, "feishu");
     expect(result.status).toBe("connected");
-    expect(result.workspace).toBe("OpenWork 工作区");
-    expect(result.botName).toBe("OpenWork Bot");
     expect(typeof result.lastSyncAt).toBe("string");
     expect(result.lastSyncAt!.length).toBeGreaterThan(0);
   });
 
-  test("non-feishu gets 'Demo Team' workspace", () => {
-    const state = { id: "slack" as Platform, status: "connecting" as const };
-    const result = completeConnect(state, "slack");
-    expect(result.workspace).toBe("Demo Team");
+  test("invents no workspace or bot identity the backend never reported", () => {
+    const result = completeConnect({ id: "slack" as Platform, status: "connecting" as const }, "slack");
+    expect(result.workspace).toBeUndefined();
+    expect(result.botName).toBeUndefined();
   });
 
   test("ignores requests for other platforms", () => {
@@ -264,9 +261,10 @@ describe("statesFromServerConfigs (后端配置 → UI 状态)", () => {
     expect(states.length).toBe(5);
     expect(states.map((s) => s.id)).toEqual(["feishu", "wecom", "dingtalk", "slack", "discord"]);
     expect(states.find((s) => s.id === "feishu")!.status).toBe("connected");
-    expect(states.find((s) => s.id === "feishu")!.workspace).toBe("OpenWork 工作区");
+    expect(states.find((s) => s.id === "feishu")!.workspace).toBeUndefined();
     expect(states.find((s) => s.id === "slack")!.status).toBe("connected");
-    expect(states.find((s) => s.id === "slack")!.workspace).toBe("Demo Team");
+    expect(states.find((s) => s.id === "slack")!.botName).toBeUndefined();
+    expect(states.find((s) => s.id === "slack")!.lastSyncAt).toBeString();
     expect(states.find((s) => s.id === "wecom")!.status).toBe("disconnected");
     expect(connectedCount(states)).toBe(2);
   });
@@ -285,7 +283,7 @@ describe("statesFromServerConfigs (后端配置 → UI 状态)", () => {
 });
 
 describe("completeConnectFromConfig (连接成功后更新)", () => {
-  test("connecting → connected with server-provided metadata", () => {
+  test("connecting → connected with the server timestamp and no invented identity", () => {
     const states = [{ id: "slack", status: "connecting" }] as ImConnectorState[];
     const result = completeConnectFromConfig(states, "slack", {
       channelId: "slack",
@@ -295,8 +293,8 @@ describe("completeConnectFromConfig (连接成功后更新)", () => {
       updatedAt: 1_700_000_000_000,
     });
     expect(result[0]!.status).toBe("connected");
-    expect(result[0]!.workspace).toBe("Demo Team");
-    expect(result[0]!.botName).toBe("OpenWork Bot");
+    expect(result[0]!.workspace).toBeUndefined();
+    expect(result[0]!.botName).toBeUndefined();
     expect(typeof result[0]!.lastSyncAt).toBe("string");
     expect(result[0]!.lastSyncAt!.length).toBeGreaterThan(0);
   });
@@ -315,15 +313,5 @@ describe("completeConnectFromConfig (连接成功后更新)", () => {
     expect(result[0]!.status).toBe("disconnected");
     expect(result[1]!.status).toBe("connected");
     expect(result[1]!.workspace).toBe("WS");
-  });
-});
-
-describe("platformWorkspaceLabel", () => {
-  test("feishu gets the workspace label, others get Demo Team", () => {
-    expect(platformWorkspaceLabel("feishu")).toBe("OpenWork 工作区");
-    expect(platformWorkspaceLabel("wecom")).toBe("Demo Team");
-    expect(platformWorkspaceLabel("dingtalk")).toBe("Demo Team");
-    expect(platformWorkspaceLabel("slack")).toBe("Demo Team");
-    expect(platformWorkspaceLabel("discord")).toBe("Demo Team");
   });
 });

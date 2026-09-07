@@ -21,6 +21,10 @@ export interface ExpertDefinition {
   name: string;
   /** 一句话描述（领域/专长） */
   description: string;
+  /** 作者/创建者展示名（可选，WorkBuddy 风格 "name | author"） */
+  author?: string;
+  /** 应用分类（企业/日常/学习/效率/自媒体/电商/其他，可选） */
+  category?: string;
   /** 系统提示词（专家人格 + 领域约束） */
   systemPrompt: string;
   /** 方法论（工作流/思考框架描述） */
@@ -46,6 +50,8 @@ export interface ExpertDefinition {
 export interface ExpertCreateInput {
   name: string;
   description?: string;
+  author?: string;
+  category?: string;
   systemPrompt: string;
   methodology?: string;
   skills?: string[];
@@ -59,6 +65,8 @@ export interface ExpertCreateInput {
 export interface ExpertUpdateInput {
   name?: string;
   description?: string;
+  author?: string;
+  category?: string;
   systemPrompt?: string;
   methodology?: string;
   skills?: string[];

@@ -37,6 +37,7 @@ function normalizeExpert(data: unknown): Expert | null {
     avatar: typeof candidate.avatar === "string" ? candidate.avatar : undefined,
     author: typeof candidate.author === "string" ? candidate.author : undefined,
     category: typeof candidate.category === "string" ? candidate.category : undefined,
+    createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : undefined,
   };
 }
 

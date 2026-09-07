@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { readdir, readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -87,6 +87,9 @@ async function listSkillsInDir(dir: string, scope: "project" | "global"): Promis
   const groups = await Promise.all(
     entries.map(async (entry) => {
       if (!entry.isDirectory()) return [];
+      // Dot-prefixed directories are hidden from the engine (`.disabled/` holds
+      // skills that have been switched off).
+      if (entry.name.startsWith(".")) return [];
 
       const skillPath = join(dir, entry.name, "SKILL.md");
       if (await exists(skillPath)) {
@@ -110,6 +113,7 @@ async function listSkillsInDir(dir: string, scope: "project" | "global"): Promis
       const subGroups = await Promise.all(
         subEntries.map(async (subEntry) => {
           if (!subEntry.isDirectory()) return [];
+          if (subEntry.name.startsWith(".")) return [];
 
           const subSkillPath = join(domainDir, subEntry.name, "SKILL.md");
           if (!(await exists(subSkillPath))) return [];
@@ -124,15 +128,21 @@ async function listSkillsInDir(dir: string, scope: "project" | "global"): Promis
   return groups.flat();
 }
 
-export async function listSkills(workspaceRoot: string, includeGlobal: boolean): Promise<SkillItem[]> {
+/** Project-scoped skill directories scanned by listSkills (nearest root first). */
+async function projectSkillDirs(workspaceRoot: string): Promise<string[]> {
   const roots = await findWorkspaceRoots(workspaceRoot);
-  const dirs: { dir: string; scope: "project" | "global" }[] = [];
+  const dirs: string[] = [];
   for (const root of roots) {
-    const opencodeDir = join(root, ".opencode", "skills");
-    const claudeDir = join(root, ".claude", "skills");
-    dirs.push({ dir: opencodeDir, scope: "project" });
-    dirs.push({ dir: claudeDir, scope: "project" });
+    dirs.push(join(root, ".opencode", "skills"));
+    dirs.push(join(root, ".claude", "skills"));
   }
+  return dirs;
+}
+
+export async function listSkills(workspaceRoot: string, includeGlobal: boolean): Promise<SkillItem[]> {
+  const dirs: { dir: string; scope: "project" | "global" }[] = (await projectSkillDirs(workspaceRoot)).map(
+    (dir) => ({ dir, scope: "project" as const }),
+  );
 
   if (includeGlobal) {
     const globalOpenWork = join(homedir(), ".config", "opencode", "skills");
@@ -215,6 +225,7 @@ export async function upsertSkill(
 export async function deleteSkill(workspaceRoot: string, name: string): Promise<{ path: string }> {
   const trimmed = name.trim();
   validateSkillName(trimmed);
+  assertSkillDirName(trimmed);
   const baseDir = projectSkillsDir(workspaceRoot);
   const flatDir = join(baseDir, trimmed);
   if (await exists(join(flatDir, "SKILL.md"))) {
@@ -223,15 +234,168 @@ export async function deleteSkill(workspaceRoot: string, name: string): Promise<
   }
   // Nested layout: skills/<domain>/<name>/SKILL.md (e.g. skills installed by
   // marketplace plugin bundles are namespaced under a plugin folder). Listing
-  // supports this layout, so deletion must resolve it the same way.
-  const items = await listSkills(workspaceRoot, false);
-  const item = items.find((skill) => skill.name === trimmed && skill.scope === "project");
-  if (!item) {
+  // supports this layout, so deletion must resolve it the same way. Disabled
+  // skills are not listed, but they must stay deletable.
+  const location = await locateSkill(workspaceRoot, trimmed);
+  if (!location) {
     throw new ApiError(404, "skill_not_found", `Skill not found: ${trimmed}`);
   }
-  const skillDir = dirname(item.path);
-  await rm(skillDir, { recursive: true, force: true });
-  return { path: skillDir };
+  await rm(location.dir, { recursive: true, force: true });
+  return { path: location.dir };
+}
+
+// ---------------------------------------------------------------------------
+// Skill enable / disable（真实开关：移动技能目录）
+// ---------------------------------------------------------------------------
+
+/** 禁用态只是目录位置：`<skillsDir>/.disabled/<name>`。 */
+const DISABLED_DIR = ".disabled";
+
+export type SkillEnabledResult = {
+  name: string;
+  enabled: boolean;
+  /** 操作完成后技能目录的绝对路径 */
+  path: string;
+  /** 目录是否真的被移动（重复设置同一状态时为 false） */
+  changed: boolean;
+};
+
+type SkillLocation = {
+  /** 技能目录当前的绝对路径 */
+  dir: string;
+  /** 启用态下技能所在的容器目录（不含 `.disabled`） */
+  containerDir: string;
+  disabled: boolean;
+};
+
+/**
+ * 拒绝任何可能逃出 skills 目录的名字：路径分隔符、`..`、`.` 前缀。
+ */
+function assertSkillDirName(name: string): string {
+  const trimmed = name.trim();
+  if (
+    !trimmed
+    || trimmed.startsWith(".")
+    || trimmed.includes("..")
+    || trimmed.includes("/")
+    || trimmed.includes("\\")
+  ) {
+    throw new ApiError(
+      400,
+      "invalid_skill_name",
+      "Skill name must be a single path segment without '.' or separators",
+    );
+  }
+  return trimmed;
+}
+
+async function isSkillDir(dir: string): Promise<boolean> {
+  return exists(join(dir, "SKILL.md"));
+}
+
+async function readDirEntries(dir: string): Promise<Dirent[]> {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+/** 在一个 skills 根目录下定位技能目录（扁平或 `<domain>/<name>` 嵌套，含 `.disabled`）。 */
+async function locateInSkillsDir(skillsDir: string, name: string): Promise<SkillLocation | null> {
+  if (!(await exists(skillsDir))) return null;
+  // 启用态优先：活着的副本永远优先于 `.disabled` 里的残留副本。
+  const enabled = join(skillsDir, name);
+  if (await isSkillDir(enabled)) return { dir: enabled, containerDir: skillsDir, disabled: false };
+  const disabled = join(skillsDir, DISABLED_DIR, name);
+  if (await isSkillDir(disabled)) return { dir: disabled, containerDir: skillsDir, disabled: true };
+
+  for (const entry of await readDirEntries(skillsDir)) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const domainDir = join(skillsDir, entry.name);
+    const nested = join(domainDir, name);
+    if (await isSkillDir(nested)) return { dir: nested, containerDir: domainDir, disabled: false };
+    const nestedDisabled = join(domainDir, DISABLED_DIR, name);
+    if (await isSkillDir(nestedDisabled)) return { dir: nestedDisabled, containerDir: domainDir, disabled: true };
+  }
+  return null;
+}
+
+/** 在工作区所有 project 作用域的 skills 目录中定位技能（含禁用态）。 */
+async function locateSkill(workspaceRoot: string, name: string): Promise<SkillLocation | null> {
+  for (const skillsDir of await projectSkillDirs(workspaceRoot)) {
+    const found = await locateInSkillsDir(skillsDir, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * 启用 / 禁用一个已安装的工作区技能：在
+ * `<skillsDir>/<name>` ↔ `<skillsDir>/.disabled/<name>` 之间移动目录。
+ *
+ * 这是唯一真实的机制：listSkillsInDir 跳过 `.` 前缀目录，所以移动之后
+ * `listSkills` 与引擎都再也看不到该技能（frontmatter 标记或前端镜像都不起作用）。
+ * 幂等：重复设置同一状态是成功（`changed: false`），不是错误。
+ */
+export async function setSkillEnabled(
+  workspaceRoot: string,
+  name: string,
+  enabled: boolean,
+): Promise<SkillEnabledResult> {
+  const skillName = assertSkillDirName(name);
+  const location = await locateSkill(workspaceRoot, skillName);
+  if (!location) {
+    throw new ApiError(404, "skill_not_found", `Skill not found: ${skillName}`);
+  }
+  if (location.disabled === !enabled) {
+    return { name: skillName, enabled, path: location.dir, changed: false };
+  }
+
+  const disabledParent = join(location.containerDir, DISABLED_DIR);
+  const target = enabled
+    ? join(location.containerDir, skillName)
+    : join(disabledParent, skillName);
+
+  if (await exists(target)) {
+    if (enabled) {
+      throw new ApiError(409, "skill_conflict", `Skill directory already exists: ${target}`);
+    }
+    // 禁用时以启用态为准，替换掉 `.disabled` 里的残留副本。
+    await rm(target, { recursive: true, force: true });
+  }
+  if (!enabled) await mkdir(disabledParent, { recursive: true });
+  await rename(location.dir, target);
+  return { name: skillName, enabled, path: target, changed: true };
+}
+
+/**
+ * 已禁用的技能名。`listSkills` 故意看不到它们，客户端需要这一份状态才能把
+ * 开关渲染成 off。
+ */
+export async function listDisabledSkillNames(workspaceRoot: string): Promise<string[]> {
+  const names = new Set<string>();
+  for (const skillsDir of await projectSkillDirs(workspaceRoot)) {
+    for (const entry of await readDirEntries(skillsDir)) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name === DISABLED_DIR) {
+        await collectDisabledSkillNames(join(skillsDir, DISABLED_DIR), names);
+        continue;
+      }
+      if (entry.name.startsWith(".")) continue;
+      // 域名分组布局：<skillsDir>/<domain>/.disabled/<name>
+      await collectDisabledSkillNames(join(skillsDir, entry.name, DISABLED_DIR), names);
+    }
+  }
+  return Array.from(names).sort();
+}
+
+async function collectDisabledSkillNames(disabledDir: string, names: Set<string>): Promise<void> {
+  if (!(await exists(disabledDir))) return;
+  for (const entry of await readDirEntries(disabledDir)) {
+    if (!entry.isDirectory()) continue;
+    if (await isSkillDir(join(disabledDir, entry.name))) names.add(entry.name);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
-  Cable,
   Clock3,
   ChevronRight,
   Columns2,
@@ -34,7 +33,6 @@ import {
   Tag,
   X,
   Sparkles,
-  Users,
 } from "lucide-react";
 import { LazyMotion, Reorder, domMax, m, useDragControls } from "motion/react";
 
@@ -909,15 +907,12 @@ export function AppSidebar(props: AppSidebarProps) {
   // "助理" is the default landing surface: active unless another module is.
   const isAssistantActive = !(
     routeActive(SIDEBAR_NAV_ROUTE_REGEXES.plans)
-    || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.experts)
-    || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.skills)
-    || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.connectors)
+    || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.capabilities)
     || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.library)
     || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.automations)
     || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.projects)
     || routeActive(SIDEBAR_NAV_ROUTE_REGEXES.inspiration)
     || routeActive(SIDEBAR_MODULE_ROUTE_REGEXES.collab)
-    || routeActive(SIDEBAR_MODULE_ROUTE_REGEXES.marketplace)
   );
   const [expandedWorkspaceIds, setExpandedWorkspaceIds] = React.useState<Set<string>>(
     () => new Set(),
@@ -1222,24 +1217,14 @@ export function AppSidebar(props: AppSidebarProps) {
               />
             ) : null}
             <SidebarDestination
-              active={routeActive(SIDEBAR_NAV_ROUTE_REGEXES.experts)}
-              icon={Users}
-              label={t("sidebar.experts")}
-              onSelect={() => navigate("/experts")}
-            />
-            {props.onOpenSkills ? (
-              <SidebarDestination
-                active={props.skillsActive === true}
-                icon={Sparkles}
-                label={t("sidebar.skills")}
-                onSelect={props.onOpenSkills}
-              />
-            ) : null}
-            <SidebarDestination
-              active={routeActive(SIDEBAR_NAV_ROUTE_REGEXES.connectors)}
-              icon={Cable}
-              label={t("sidebar.connectors")}
-              onSelect={() => navigate("/connectors")}
+              active={routeActive(SIDEBAR_NAV_ROUTE_REGEXES.capabilities)}
+              icon={Sparkles}
+              label={[
+                t("sidebar.experts"),
+                t("sidebar.skills"),
+                t("sidebar.connectors"),
+              ].join("·")}
+              onSelect={() => navigate("/marketplace")}
             />
             <SidebarDestination
               active={routeActive(SIDEBAR_NAV_ROUTE_REGEXES.library)}

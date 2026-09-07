@@ -30,23 +30,19 @@ export function requestConnect(state: ImConnectorState, id: ImConnectorPlatform)
   return { ...state, status: "connecting" };
 }
 
-/** Connection completed — transition from `connecting` to `connected`. */
+/**
+ * Connection completed — transition from `connecting` to `connected`.
+ *
+ * 这里只记「什么时候变成 connected 的」：后端配置里没有机器人名和工作区名，
+ * 以前硬编码的 "OpenWork Bot" / "Demo Team" 是假数据，已删除。
+ */
 export function completeConnect(state: ImConnectorState, id: ImConnectorPlatform): ImConnectorState {
   if (state.id !== id) return state;
   if (state.status !== "connecting") return state; // cannot complete a non-in-flight connection
-  const now = new Date();
-  const iso = now.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
   return {
     ...state,
     status: "connected",
-    workspace: id === "feishu" ? "OpenWork 工作区" : "Demo Team",
-    botName: "OpenWork Bot",
-    lastSyncAt: iso,
+    lastSyncAt: formatSyncTime(Date.now()),
   };
 }
 
@@ -89,12 +85,7 @@ export interface ServerChatChannelConfig {
   updatedAt: number;
 }
 
-/** 平台的 workspace 展示名（连接成功后显示） */
-export function platformWorkspaceLabel(id: ImConnectorPlatform): string {
-  return id === "feishu" ? "OpenWork 工作区" : "Demo Team";
-}
-
-/** 时间戳 → 与 completeConnect 一致的本地化短格式 */
+/** 时间戳 → 本地化短格式（用于展示后端配置的 updatedAt） */
 export function formatSyncTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString(undefined, {
     month: "short",
@@ -115,8 +106,6 @@ export function statesFromServerConfigs(configs: ServerChatChannelConfig[]): ImC
     return {
       ...base,
       status: "connected",
-      workspace: platformWorkspaceLabel(base.id),
-      botName: "OpenWork Bot",
       lastSyncAt: formatSyncTime(config.updatedAt),
     };
   });
@@ -136,8 +125,6 @@ export function completeConnectFromConfig(
     return {
       ...s,
       status: "connected",
-      workspace: platformWorkspaceLabel(id),
-      botName: "OpenWork Bot",
       lastSyncAt: formatSyncTime(config.updatedAt),
     };
   });

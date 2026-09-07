@@ -2,7 +2,7 @@
  * ExpertStore 测试 - 专家定义仓储（文件式）
  */
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExpertStore, type ExpertCreateInput } from "./expert-store.js";
@@ -24,6 +24,8 @@ function sampleInput(overrides: Partial<ExpertCreateInput> = {}): ExpertCreateIn
   return {
     name: "架构专家",
     description: "系统架构设计专家",
+    author: "梁思远",
+    category: "企业",
     systemPrompt: "你是资深架构师，擅长系统设计。",
     methodology: "先分析需求，再输出架构方案，最后给出实施计划。",
     skills: ["architecture", "system-design"],
@@ -125,5 +127,93 @@ describe("ExpertStore CRUD", () => {
     expect(member.agentId).toBe("opencode");
     expect(member.adapter).toBe(adapter);
     expect(member.role).toBe("specialist");
+  });
+});
+
+describe("ExpertStore author/category 持久化", () => {
+  // 真实专家包（experts/<id>/expert.md）使用的 frontmatter 形状
+  const seedExpertMarkdown = [
+    "---",
+    "name: 需求文档专家",
+    "description: 把口头需求写成可评审、可开发、可测试的需求文档。",
+    "category: 企业",
+    "author: 梁思远",
+    "methodology: 先定不做什么再定做什么",
+    "agent: prd-expert",
+    "role: specialist",
+    "skills:",
+    "  - prd-writer",
+    "  - competitor-research",
+    "created_at: 2026-08-30T15:43:40Z",
+    "updated_at: 2026-08-30T15:43:40Z",
+    "---",
+    "",
+    "你负责需求文档的撰写与自查评审。",
+    "",
+  ].join("\n");
+
+  async function createInFreshDir(id: string, markdown: string): Promise<string> {
+    const expertDir = join(dir, id);
+    await mkdir(expertDir, { recursive: true });
+    const filePath = join(expertDir, "expert.md");
+    await writeFile(filePath, markdown, "utf8");
+    return filePath;
+  }
+
+  test("create 保存 author/category，get 回读", async () => {
+    const created = await store.create(sampleInput({ name: "带作者专家" }));
+    expect(created.author).toBe("梁思远");
+    expect(created.category).toBe("企业");
+    const got = await store.get(created.id);
+    expect(got?.author).toBe("梁思远");
+    expect(got?.category).toBe("企业");
+  });
+
+  test("parse 读取真实种子包 frontmatter 的 author/category", async () => {
+    await createInFreshDir("prd-expert", seedExpertMarkdown);
+    const got = await store.get("prd-expert");
+    expect(got?.author).toBe("梁思远");
+    expect(got?.category).toBe("企业");
+    expect(got?.skills).toEqual(["prd-writer", "competitor-research"]);
+    expect(got?.role).toBe("specialist");
+  });
+
+  test("parse → serialize 往返后 author/category 仍在文件中", async () => {
+    await createInFreshDir("roundtrip-expert", seedExpertMarkdown);
+    const parsed = await store.get("roundtrip-expert");
+    expect(parsed).not.toBeNull();
+    // update 会 serializeExpert 覆盖写回文件（同时按名称 slug 迁移目录）
+    const updated = await store.update("roundtrip-expert", { description: "改过的描述" });
+    if (!updated) throw new Error("update 应该成功");
+    const raw = await readFile(join(dir, updated.id, "expert.md"), "utf8");
+    expect(raw).toContain("category: 企业");
+    expect(raw).toContain("author: 梁思远");
+    const reread = await store.get(updated.id);
+    expect(reread?.author).toBe("梁思远");
+    expect(reread?.category).toBe("企业");
+    expect(reread?.description).toBe("改过的描述");
+  });
+
+  test("list 中的专家带上 author/category", async () => {
+    await createInFreshDir("list-expert", seedExpertMarkdown);
+    const expert = (await store.list()).find((item) => item.id === "list-expert");
+    expect(expert?.author).toBe("梁思远");
+    expect(expert?.category).toBe("企业");
+  });
+
+  test("未提及 author/category 的 update 保留两者", async () => {
+    await createInFreshDir("preserve-expert", seedExpertMarkdown);
+    const updated = await store.update("preserve-expert", { methodology: "新的方法论" });
+    expect(updated?.author).toBe("梁思远");
+    expect(updated?.category).toBe("企业");
+  });
+
+  test("缺少 author/category 时字段为 undefined", async () => {
+    const created = await store.create({ name: "无作者专家", systemPrompt: "prompt" });
+    expect(created.author).toBeUndefined();
+    expect(created.category).toBeUndefined();
+    const raw = await readFile(join(dir, "无作者专家", "expert.md"), "utf8");
+    expect(raw).not.toContain("author:");
+    expect(raw).not.toContain("category:");
   });
 });

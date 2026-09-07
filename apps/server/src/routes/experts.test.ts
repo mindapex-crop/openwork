@@ -8,7 +8,7 @@
  * DELETE /experts/:id  → { success: true }
  */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApprovalService } from "../approvals.js";
@@ -191,5 +191,87 @@ describe("专家 CRUD API", () => {
     const { body } = await callRoute(routesB, "GET", "/experts");
     const result = body as { experts: Array<{ name: string }> };
     expect(result.experts.some((e) => e.name === "前端专家")).toBe(true);
+  });
+});
+
+/**
+ * author / category 必须真正出现在 HTTP 响应里：
+ * 只被 parse 而不进入 JSON 的字段对前端仍然不可用。
+ */
+describe("专家 author/category API 契约", () => {
+  test("POST /experts 创建时返回 author/category", async () => {
+    const routes = buildRoutes();
+    const { status, body } = await callRoute(routes, "POST", "/experts", {
+      ...samplePayload,
+      author: "梁思远",
+      category: "企业",
+    });
+    expect(status).toBe(201);
+    const expert = body as { author?: string; category?: string };
+    expect(expert.author).toBe("梁思远");
+    expect(expert.category).toBe("企业");
+  });
+
+  test("GET /experts 列表项包含 author/category", async () => {
+    const routes = buildRoutes();
+    await callRoute(routes, "POST", "/experts", { ...samplePayload, author: "张三", category: "效率" });
+    const { body } = await callRoute(routes, "GET", "/experts");
+    const result = body as { experts: Array<{ name: string; author?: string; category?: string }> };
+    const expert = result.experts.find((item) => item.name === "前端专家");
+    if (!expert) throw new Error("列表应包含刚创建的专家");
+    expect(expert.author).toBe("张三");
+    expect(expert.category).toBe("效率");
+  });
+
+  test("GET /experts 把磁盘上 expert.md 的 author/category 透出到 JSON", async () => {
+    // 直接写入真实专家包的 frontmatter 形状，验证 parse → 响应 全链路
+    const expertDir = join(expertsDir, "prd-expert");
+    await mkdir(expertDir, { recursive: true });
+    await writeFile(
+      join(expertDir, "expert.md"),
+      [
+        "---",
+        "name: 需求文档专家",
+        "description: 把口头需求写成可评审的需求文档。",
+        "category: 企业",
+        "author: 梁思远",
+        "agent: prd-expert",
+        "created_at: 2026-08-30T15:43:40Z",
+        "updated_at: 2026-08-30T15:43:40Z",
+        "---",
+        "",
+        "你负责需求文档的撰写与自查评审。",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const routes = buildRoutes();
+    const { body } = await callRoute(routes, "GET", "/experts");
+    const result = body as { experts: Array<{ id: string; author?: string; category?: string }> };
+    const expert = result.experts.find((item) => item.id === "prd-expert");
+    if (!expert) throw new Error("列表应包含磁盘上的 prd-expert");
+    expect(expert.author).toBe("梁思远");
+    expect(expert.category).toBe("企业");
+
+    // 单个专家响应同样带上
+    const single = await callRoute(routes, "GET", "/experts/prd-expert");
+    expect((single.body as { author?: string }).author).toBe("梁思远");
+  });
+
+  test("PUT /experts/:id 可更新 author/category", async () => {
+    const routes = buildRoutes();
+    const created = (await callRoute(routes, "POST", "/experts", {
+      ...samplePayload,
+      author: "旧作者",
+      category: "日常",
+    })).body as { id: string };
+    const { status, body } = await callRoute(routes, "PUT", `/experts/${created.id}`, {
+      category: "学习",
+    });
+    expect(status).toBe(200);
+    const expert = body as { author?: string; category?: string };
+    expect(expert.category).toBe("学习");
+    expect(expert.author).toBe("旧作者"); // 未提供则保留
   });
 });

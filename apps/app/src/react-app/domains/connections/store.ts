@@ -16,8 +16,6 @@ import {
 import { createClient, unwrap } from "../../../app/lib/opencode";
 import { finishPerf, perfNow, recordPerfLog } from "../../../app/lib/perf-log";
 import {
-  assertDesktopWebUrl,
-  openDesktopUrl,
   readOpencodeConfig,
   writeOpencodeConfig,
   type OpencodeConfigFile,
@@ -30,7 +28,6 @@ import {
 } from "../../../app/mcp";
 import {
   buildOpenworkWorkspaceBaseUrl,
-  type OpenworkServerClient,
 } from "../../../app/lib/openwork-server";
 import type {
   Client,
@@ -44,6 +41,12 @@ import { conflictsWithOpenworkConnect } from "./mcp-connection-boundary";
 
 import type { OpenworkServerStore } from "./openwork-server-store";
 import { attemptSilentMcpReauth } from "./mcp-silent-reauth";
+import {
+  MANAGED_CONNECT_BLOCKED_MESSAGE,
+  openManagedAuthorizeUrl,
+  planManagedConnect,
+  runManagedOAuthConnect,
+} from "./managed-oauth-connect";
 import {
   CLOUD_MCP_SERVER_NAME,
   readCloudMcpUserState,
@@ -730,45 +733,37 @@ export function createConnectionsStore(options: {
       }
 
       if (entry.managedOAuth) {
-        if (isRemoteWorkspace || !isDesktopRuntime()) {
-          throw new Error("OpenWork-managed MCP OAuth is currently available for local desktop workspaces only.");
-        }
-        if (entryType !== "remote" || !entry.url) {
-          throw new Error("OpenWork-managed OAuth requires a remote MCP URL.");
-        }
-        if (!canUseOpenworkServer || !openworkClient || !openworkWorkspaceId) {
-          throw new Error("The local OpenWork server is required for managed MCP sign-in.");
-        }
-        const result = await openworkClient.addManagedMcp(openworkWorkspaceId, {
-          name: slug,
+        const managedTarget =
+          canUseOpenworkServer && openworkClient && openworkWorkspaceId
+            ? { client: openworkClient, workspaceId: openworkWorkspaceId }
+            : null;
+        const plan = planManagedConnect({
+          mode: "add",
+          serverName: slug,
           url: entry.url,
-          oauth: {
-            applicationType: "native",
-            requestedScopes: entry.oauthConfig?.scope?.split(/\s+/).filter(Boolean),
-            clientId: entry.oauthConfig?.clientId,
-            clientSecret: entry.oauthConfig?.clientSecret,
-          },
+          entryType,
+          isRemoteWorkspace,
+          hasWritableServer: Boolean(managedTarget),
+          oauth: entry.oauthConfig,
         });
-        const connected = await waitForManagedMcpAuthorization(
-          openworkClient,
-          openworkWorkspaceId,
-          slug,
-          result,
-        );
+        if (!plan.ok) throw new Error(plan.message);
+        if (!managedTarget) throw new Error(MANAGED_CONNECT_BLOCKED_MESSAGE["no-server"]);
+        const outcome = await runManagedOAuthConnect(plan, {
+          start: () => managedTarget.client.addManagedMcp(managedTarget.workspaceId, plan.payload),
+          poll: () => managedTarget.client.getManagedMcp(managedTarget.workspaceId, slug),
+          openAuthorizeUrl: openManagedAuthorizeUrl,
+        });
+        if (!outcome.ok && outcome.phase === "failed") throw new Error(outcome.error);
+        if (!outcome.ok) setStateField("mcpStatus", outcome.error);
         options.markReloadRequired?.("mcp", { type: "mcp", name: slug, action });
         await refreshMcpServers();
-        if (connected) setStateField("mcpStatus", t("mcp.connected"));
-        finishPerf(options.developerMode(), "mcp.connect", connected ? "done" : "blocked", startedAt, {
+        if (outcome.ok) setStateField("mcpStatus", t("mcp.connected"));
+        finishPerf(options.developerMode(), "mcp.connect", outcome.ok ? "done" : "blocked", startedAt, {
           name: entry.name,
           type: entryType,
           slug,
         });
-        return connected
-          ? { ok: true }
-          : {
-              ok: false,
-              error: state.mcpStatus ?? "MCP sign-in is still pending. Finish it in your browser, then refresh connections.",
-            };
+        return outcome.ok ? { ok: true } : { ok: false, error: state.mcpStatus ?? outcome.error };
       }
 
       // Resolve dynamic URLs for built-in MCPs
@@ -1014,38 +1009,32 @@ export function createConnectionsStore(options: {
     return "skipped";
   }
 
-  async function waitForManagedMcpAuthorization(
-    openworkClient: OpenworkServerClient,
-    workspaceId: string,
-    name: string,
-    result: { status: "connected" } | { status: "needs_auth"; authorizeUrl: string },
-  ): Promise<boolean> {
-    if (result.status === "connected") return true;
-    await openDesktopUrl(assertDesktopWebUrl(result.authorizeUrl));
-    for (let attempt = 0; attempt < 120; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-      const connection = await openworkClient.getManagedMcp(workspaceId, name);
-      if (connection.status === "connected") return true;
-      if (connection.status === "reconnect_required") {
-        throw new Error(connection.lastError || "MCP sign-in needs to be restarted.");
-      }
-    }
-    setStateField("mcpStatus", "MCP sign-in is still pending. Finish it in your browser, then refresh connections.");
-    return false;
-  }
-
   async function authorizeMcp(entry: McpServerEntry) {
     if (entry.managedOAuth) {
       try {
         const { openworkClient, openworkWorkspaceId, canUseOpenworkServer } = await resolveWritableOpenworkTarget();
-        if (!canUseOpenworkServer || !openworkClient || !openworkWorkspaceId) {
-          throw new Error("The local OpenWork server is required for managed MCP sign-in.");
-        }
+        const managedTarget =
+          canUseOpenworkServer && openworkClient && openworkWorkspaceId
+            ? { client: openworkClient, workspaceId: openworkWorkspaceId }
+            : null;
+        const plan = planManagedConnect({
+          mode: "reconnect",
+          serverName: entry.name,
+          isRemoteWorkspace: false,
+          hasWritableServer: Boolean(managedTarget),
+        });
+        if (!plan.ok) throw new Error(plan.message);
+        if (!managedTarget) throw new Error(MANAGED_CONNECT_BLOCKED_MESSAGE["no-server"]);
         mutateState((current) => ({ ...current, mcpStatus: null, mcpConnectingName: entry.name }));
-        const result = await openworkClient.connectManagedMcp(openworkWorkspaceId, entry.name);
-        const connected = await waitForManagedMcpAuthorization(openworkClient, openworkWorkspaceId, entry.name, result);
+        const outcome = await runManagedOAuthConnect(plan, {
+          start: () => managedTarget.client.connectManagedMcp(managedTarget.workspaceId, entry.name),
+          poll: () => managedTarget.client.getManagedMcp(managedTarget.workspaceId, entry.name),
+          openAuthorizeUrl: openManagedAuthorizeUrl,
+        });
+        if (!outcome.ok && outcome.phase === "failed") throw new Error(outcome.error);
+        if (!outcome.ok) setStateField("mcpStatus", outcome.error);
         await refreshMcpServers();
-        if (connected) setStateField("mcpStatus", t("mcp.connected"));
+        if (outcome.ok) setStateField("mcpStatus", t("mcp.connected"));
       } catch (error) {
         setStateField("mcpStatus", error instanceof Error ? error.message : t("mcp.connect_failed"));
       } finally {

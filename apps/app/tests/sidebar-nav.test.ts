@@ -6,52 +6,49 @@ import {
   SIDEBAR_NAV_ROUTE_REGEXES,
 } from "../src/react-app/domains/session/sidebar/sidebar-nav";
 
-// WorkBuddy 对标九大模块：助理/计划/专家/技能/连接器/资料库/自动化/项目/灵感
-// Assistant/Plans/Experts/Skills/Connectors/Library/Automations/Projects/Inspiration
-describe("九大模块侧边栏（sidebar-nav）", () => {
-  test("正好 9 个导航项，顺序为 助理/计划/专家/技能/连接器/资料库/自动化/项目/灵感", () => {
-    expect(SIDEBAR_NAV_ITEMS).toHaveLength(9);
+// 侧栏模块：助理/计划/能力(专家·技能·连接器)/资料库/自动化/项目/灵感
+// 专家·技能·连接器 在页内以 tab 呈现，侧栏只占一个入口。
+const navLabel = (item: (typeof SIDEBAR_NAV_ITEMS)[number], locale: "zh" | "en") => {
+  const keys = [item.i18nKey, ...("extraI18nKeys" in item ? item.extraI18nKeys : [])];
+  return keys.map((key) => t(key, locale)).join("·");
+};
+
+describe("模块侧边栏（sidebar-nav）", () => {
+  test("正好 7 个导航项，能力入口取代专家/技能/连接器三项", () => {
+    expect(SIDEBAR_NAV_ITEMS).toHaveLength(7);
     expect(SIDEBAR_NAV_ITEMS.map((item) => item.id)).toEqual([
       "assistant",
       "plans",
-      "experts",
-      "skills",
-      "connectors",
+      "capabilities",
       "library",
       "automations",
       "projects",
       "inspiration",
     ]);
-  });
-
-  test("每个导航项都走 i18n key（sidebar.*）且中英文文案均已配置", () => {
-    const expectedKeys = [
-      "sidebar.assistant",
-      "sidebar.plans",
-      "sidebar.experts",
-      "sidebar.skills",
-      "sidebar.connectors",
-      "sidebar.library",
-      "sidebar.automations",
-      "sidebar.projects",
-      "sidebar.inspiration",
-    ];
-    for (const item of SIDEBAR_NAV_ITEMS) {
-      expect(item.i18nKey).toMatch(/^sidebar\./);
-      expect(expectedKeys).toContain(item.i18nKey);
-      // t() 缺失时回退到 key 本身；en/zh 都应有真实文案。
-      expect(t(item.i18nKey, "en")).not.toBe(item.i18nKey);
-      expect(t(item.i18nKey, "zh")).not.toBe(item.i18nKey);
+    const retired = ["experts", "skills", "connectors"];
+    for (const id of retired) {
+      expect(SIDEBAR_NAV_ITEMS.some((item) => item.id === id)).toBe(false);
     }
   });
 
-  test("中文文案符合命名基准（助理/计划/专家/技能/连接器/资料库/自动化/项目/灵感）", () => {
-    const zhLabels = Object.fromEntries(SIDEBAR_NAV_ITEMS.map((item) => [item.id, t(item.i18nKey, "zh")]));
+  test("每个导航项都走 i18n key（sidebar.*）且中英文文案均已配置", () => {
+    for (const item of SIDEBAR_NAV_ITEMS) {
+      const keys = [item.i18nKey, ...("extraI18nKeys" in item ? item.extraI18nKeys : [])];
+      for (const key of keys) {
+        expect(key).toMatch(/^sidebar\./);
+        expect(t(key, "en")).not.toBe(key);
+        expect(t(key, "zh")).not.toBe(key);
+      }
+    }
+  });
+
+  test("中文文案符合命名基准，能力项为 专家·技能·连接器", () => {
+    const zhLabels = Object.fromEntries(
+      SIDEBAR_NAV_ITEMS.map((item) => [item.id, navLabel(item, "zh")]),
+    );
     expect(zhLabels.assistant).toBe("助理");
     expect(zhLabels.plans).toBe("计划");
-    expect(zhLabels.experts).toBe("专家");
-    expect(zhLabels.skills).toBe("技能");
-    expect(zhLabels.connectors).toBe("连接器");
+    expect(zhLabels.capabilities).toBe("专家·技能·连接器");
     expect(zhLabels.library).toBe("资料库");
     expect(zhLabels.automations).toBe("自动化");
     expect(zhLabels.projects).toBe("项目");
@@ -69,14 +66,19 @@ describe("九大模块侧边栏（sidebar-nav）", () => {
       expect(SIDEBAR_NAV_ROUTE_REGEXES[item.id]).toBeInstanceOf(RegExp);
       expect(SIDEBAR_NAV_ROUTE_REGEXES[item.id].test(item.route)).toBe(true);
     }
-    // 新注册路由
-    expect(SIDEBAR_NAV_ROUTE_REGEXES.experts.test("/experts")).toBe(true);
-    expect(SIDEBAR_NAV_ROUTE_REGEXES.experts.test("/session")).toBe(false);
-    expect(SIDEBAR_NAV_ROUTE_REGEXES.connectors.test("/connectors")).toBe(true);
-    expect(SIDEBAR_NAV_ROUTE_REGEXES.connectors.test("/skills")).toBe(false);
+    expect(SIDEBAR_NAV_ROUTE_REGEXES.capabilities.test("/session")).toBe(false);
     expect(SIDEBAR_NAV_ROUTE_REGEXES.library.test("/library")).toBe(true);
     expect(SIDEBAR_NAV_ROUTE_REGEXES.library.test("/knowledge")).toBe(false);
     expect(SIDEBAR_NAV_ROUTE_REGEXES.inspiration.test("/inspiration")).toBe(true);
     expect(SIDEBAR_NAV_ROUTE_REGEXES.inspiration.test("/projects")).toBe(false);
+  });
+
+  test("三个 tab 别名路由与浏览器自动化页都高亮同一个能力入口", () => {
+    for (const path of ["/marketplace", "/experts", "/skills", "/connectors", "/browser-automation"]) {
+      expect(SIDEBAR_NAV_ROUTE_REGEXES.capabilities.test(path)).toBe(true);
+    }
+    // 别名不再各自成项，避免侧栏出现四个入口指向同一页。
+    expect(SIDEBAR_NAV_ROUTE_REGEXES.capabilities.test("/plans")).toBe(false);
+    expect(SIDEBAR_NAV_ROUTE_REGEXES.capabilities.test("/library")).toBe(false);
   });
 });

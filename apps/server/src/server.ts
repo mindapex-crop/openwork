@@ -33,7 +33,7 @@ import {
   parseMcpAppSandboxCsp,
 } from "./mcp-app-sandbox.js";
 import { exportExtensions } from "./extensions-export.js";
-import { deleteSkill, listSkills, upsertSkill } from "./skills.js";
+import { deleteSkill, listDisabledSkillNames, listSkills, setSkillEnabled, upsertSkill } from "./skills.js";
 import { deleteCommand, listCommands, repairCommands, upsertCommand } from "./commands.js";
 import { ApiError, formatError } from "./errors.js";
 import { readJsoncFile, updateJsoncTopLevel, writeJsoncFile } from "./jsonc.js";
@@ -3197,7 +3197,10 @@ async function createRoutes(
     const workspace = await resolveWorkspace(config, ctx.params.id);
     const includeGlobal = ctx.url.searchParams.get("includeGlobal") === "true";
     const items = await listSkills(workspace.path, includeGlobal);
-    return jsonResponse({ items });
+    // `items` 只含启用态：listSkills 会跳过 `.disabled/`。开关状态单独透出，
+    // 否则客户端无法把已关闭的技能渲染成 off。
+    const disabled = await listDisabledSkillNames(workspace.path);
+    return jsonResponse({ items, disabled });
   });
 
   addRoute(routes, "GET", "/workspace/:id/skills/:name", "client", async (ctx) => {
@@ -3280,6 +3283,52 @@ async function createRoutes(
       path: result.path,
     });
     return jsonResponse({ ok: true, name, path: result.path });
+  });
+
+  // 真实开关：把技能目录在 <skillsDir>/<name> 与 <skillsDir>/.disabled/<name>
+  // 之间移动。listSkills 会跳过 `.` 前缀目录，所以禁用后引擎再也看不到该技能。
+  addRoute(routes, "PATCH", "/workspace/:id/skills/:name/enabled", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const name = String(ctx.params.name ?? "").trim();
+    if (!name) {
+      throw new ApiError(400, "invalid_skill_name", "Skill name is required");
+    }
+    const body = await readJsonBody(ctx.request);
+    const { enabled } = body;
+    if (typeof enabled !== "boolean") {
+      throw new ApiError(400, "invalid_payload", "enabled must be a boolean");
+    }
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "skills.set_enabled",
+      summary: `${enabled ? "Enable" : "Disable"} skill ${name}`,
+      paths: [join(workspace.path, ".opencode", "skills", name)],
+    });
+    const result = await setSkillEnabled(workspace.path, name, enabled);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "skills.set_enabled",
+      target: result.path,
+      summary: `${enabled ? "Enabled" : "Disabled"} skill ${result.name}`,
+      timestamp: Date.now(),
+    });
+    emitReloadEvent(ctx.reloadEvents, workspace, "skills", {
+      type: "skill",
+      name: result.name,
+      action: enabled ? "added" : "removed",
+      path: result.path,
+    });
+    return jsonResponse({
+      ok: true,
+      name: result.name,
+      enabled: result.enabled,
+      path: result.path,
+      changed: result.changed,
+    });
   });
 
   addRoute(routes, "GET", "/workspace/:id/mcp", "client", async (ctx) => {

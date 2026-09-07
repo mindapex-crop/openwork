@@ -78,6 +78,8 @@ export class ExpertStore {
       id,
       name: input.name,
       description: input.description ?? "",
+      author: input.author,
+      category: input.category,
       systemPrompt: input.systemPrompt,
       methodology: input.methodology ?? "",
       skills: input.skills ?? [],
@@ -111,6 +113,8 @@ export class ExpertStore {
       id: nextId,
       name: nextName,
       description: input.description ?? existing.description,
+      author: input.author ?? existing.author,
+      category: input.category ?? existing.category,
       systemPrompt: input.systemPrompt ?? existing.systemPrompt,
       methodology: input.methodology ?? existing.methodology,
       skills: input.skills ?? existing.skills,
@@ -190,6 +194,8 @@ export class ExpertStore {
       id,
       name,
       description,
+      author: this.asString(metadata.author) ?? undefined,
+      category: this.asString(metadata.category) ?? undefined,
       systemPrompt,
       methodology: this.asString(metadata.methodology) ?? "",
       skills: this.asStringArray(metadata.skills),
@@ -208,6 +214,12 @@ export class ExpertStore {
     lines.push(`name: ${expert.name}`);
     if (expert.description) {
       lines.push(`description: ${expert.description}`);
+    }
+    if (expert.category) {
+      lines.push(`category: ${expert.category}`);
+    }
+    if (expert.author) {
+      lines.push(`author: ${expert.author}`);
     }
     if (expert.methodology) {
       lines.push(`methodology: ${expert.methodology}`);

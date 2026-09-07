@@ -19,6 +19,11 @@ export type SkillEntry = {
   tags: string[];
   /** 可选：该技能倾向使用的工具/Agent，用于"使用方式"提示。 */
   suggestedTool?: string;
+  /**
+   * SKILL.md 正文（frontmatter 之后）。缺省时 buildSkillMarkdown 回落到通用模板，
+   * 但通用模板对 agent 没有实际指导价值 —— 目录里新增技能应尽可能提供真正文。
+   */
+  body?: string;
 };
 
 export const SKILL_CATEGORIES: readonly SkillCategory[] = [
@@ -202,7 +207,18 @@ export function categoryCount(
  * 模板内容：frontmatter（name/description）+ 可执行的指令正文。
  * 用于"技能广场一键安装"。
  */
-export function buildSkillMarkdown(entry: Pick<SkillEntry, "name" | "description" | "suggestedTool">): string {
+export function buildSkillMarkdown(
+  entry: Pick<SkillEntry, "name" | "description" | "suggestedTool" | "body">,
+): string {
+  if (entry.body?.trim()) {
+    return `---
+name: ${entry.name}
+description: ${entry.description}
+---
+
+${entry.body.trim()}
+`;
+  }
   const toolHint = entry.suggestedTool
     ? `\n- 优先配合 ${entry.suggestedTool} 相关工具使用，效果最佳。`
     : "";
